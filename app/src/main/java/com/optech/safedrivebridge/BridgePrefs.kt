@@ -1,0 +1,70 @@
+package com.optech.safedrivebridge
+
+import android.content.Context
+
+class BridgePrefs(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    var tmapApiKey: String
+        get() = prefs.getString(KEY_TMAP_API_KEY, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_TMAP_API_KEY, value.trim()).apply()
+
+    /** Empty string means auto-discover via UDP 7705 beacon + broadcast. */
+    var targetIp: String
+        get() = prefs.getString(KEY_TARGET_IP, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_TARGET_IP, value.trim()).apply()
+
+    /** 송신 네트워크 선택: 자동 / Wi-Fi(접속한 Wi-Fi) / 핫스팟(내 폰 핫스팟) */
+    var networkMode: BridgeNetworkMode
+        get() = BridgeNetworkMode.fromName(prefs.getString(KEY_NETWORK_MODE, null))
+        set(value) = prefs.edit().putString(KEY_NETWORK_MODE, value.name).apply()
+
+    var ignoreMobileCam: Boolean
+        get() = prefs.getBoolean(KEY_IGNORE_MOBILE_CAM, false)
+        set(value) = prefs.edit().putBoolean(KEY_IGNORE_MOBILE_CAM, value).apply()
+
+    /**
+     * 후면 단속 카메라(75 후면 과속, 76 후면 신호과속, 86~89 후면 구간단속)를
+     * OPTECH 가 감속하는 일반 카메라 타입으로 바꿔 보낼지 여부.
+     * (OPTECH 수신부는 0,1,2,3,4,7,8 만 감속에 사용)
+     */
+    var decelForRearCam: Boolean
+        get() = prefs.getBoolean(KEY_REAR_CAM_DECEL, true)
+        set(value) = prefs.edit().putBoolean(KEY_REAR_CAM_DECEL, value).apply()
+
+    var muteTmapVoice: Boolean
+        get() = prefs.getBoolean(KEY_MUTE_TMAP_VOICE, true)
+        set(value) = prefs.edit().putBoolean(KEY_MUTE_TMAP_VOICE, value).apply()
+
+    var autoPipOnLeave: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PIP, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PIP, value).apply()
+
+    /** 로그 기록 사용 여부 (켜져 있을 때만 logcat·로그 파일에 남김) */
+    var logEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LOG_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_LOG_ENABLED, value).apply()
+
+    /** OPTECH 와 통신이 없으면 앱 자동 종료 (시작 후 5분 동안 연결 없음 / 백그라운드에서 5분 이상 끊김) */
+    var autoExitWhenDisconnected: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_EXIT_DISCONNECTED, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_EXIT_DISCONNECTED, value).apply()
+
+    var autoStartOnLaunch: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_START, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_START, value).apply()
+
+    companion object {
+        private const val PREFS_NAME = "safe_drive_bridge_prefs"
+        private const val KEY_TMAP_API_KEY = "tmap_api_key"
+        private const val KEY_TARGET_IP = "target_ip"
+        private const val KEY_NETWORK_MODE = "network_mode"
+        private const val KEY_IGNORE_MOBILE_CAM = "ignore_mobile_cam"
+        private const val KEY_MUTE_TMAP_VOICE = "mute_tmap_voice"
+        private const val KEY_REAR_CAM_DECEL = "rear_cam_decel"
+        private const val KEY_AUTO_PIP = "auto_pip_on_leave"
+        private const val KEY_AUTO_START = "auto_start_on_launch"
+        private const val KEY_LOG_ENABLED = "log_enabled"
+        private const val KEY_AUTO_EXIT_DISCONNECTED = "auto_exit_when_disconnected"
+    }
+}

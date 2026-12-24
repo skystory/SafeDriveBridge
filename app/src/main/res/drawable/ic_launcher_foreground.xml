@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SafeDrive Bridge 아이콘 전경 (라인 · 다크 네온): 청록→초록 방패 선 + 흰 차량 선 + 연결 신호 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 방패 (선) -->
+    <path
+        android:pathData="M54,25 C61,28.5 69,30.5 76.5,31 L76.5,52 C76.5,66 67,77 54,83 C41,77 31.5,66 31.5,52 L31.5,31 C39,30.5 47,28.5 54,25 Z"
+        android:strokeWidth="4"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="30"
+                android:startY="24"
+                android:endX="78"
+                android:endY="86"
+                android:startColor="#FF22D3EE"
+                android:endColor="#FF34D399" />
+        </aapt:attr>
+    </path>
+    <!-- 연결 신호 -->
+    <path
+        android:pathData="M49,39 A7,7 0 0 1 59,39"
+        android:strokeWidth="3"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="30"
+                android:startY="24"
+                android:endX="78"
+                android:endY="86"
+                android:startColor="#FF22D3EE"
+                android:endColor="#FF34D399" />
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FF34D399"
+        android:pathData="M52.1,41.5 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0 Z" />
+    <!-- 차량 정면 (선) -->
+    <path
+        android:pathData="M42.5,57 L46,49 C46.6,47.6 47.9,46.8 49.4,46.8 L58.6,46.8 C60.1,46.8 61.4,47.6 62,49 L65.5,57"
+        android:strokeColor="#FFF8FAFC"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M44,56.5 L64,56.5 A4,4 0 0 1 68,60.5 L68,63.5 A4,4 0 0 1 64,67.5 L44,67.5 A4,4 0 0 1 40,63.5 L40,60.5 A4,4 0 0 1 44,56.5 Z"
+        android:strokeColor="#FFF8FAFC"
+        android:strokeWidth="3.2" />
+    <path
+        android:fillColor="#FFF8FAFC"
+        android:pathData="M44.2,62 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0 Z M60.2,62 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0 Z" />
+</vector>

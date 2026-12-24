@@ -1,0 +1,526 @@
+package com.optech.safedrivebridge
+
+import android.os.Bundle
+import com.google.gson.Gson
+import org.json.JSONObject
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+
+/**
+ * RusiWay 의 TmapUISDK.observableEDCData + SDKManager.getRecentRGData() 추출 방식을
+ * 기반으로 OPTECH 수신부(road_speed_limiter.py)가 필요로 하는 필드만 추출한다.
+ */
+class TmapDataExtractor {
+    private val gson = Gson()
+
+    private var lastSdiJsonStr: String? = null
+    private var lastSdiUpdateMs: Long = 0L
+    private var lastSdiPlusJsonStr: String? = null
+    private var lastSdiPlusUpdateMs: Long = 0L
+    private val roadLimitStabilizer = RoadLimitStabilizer()
+    private var lastLoggedPendingLimit: Int = -1
+    private var lastLoggedPendingRiseLimit: Int = -1
+
+    // Reflection cache for com.skt.tmap.engine.navigation.SDKManager
+    private var sdkManagerCompanion: Any? = null
+    private var getInstanceMethod: Method? = null
+    private var getRecentRGDataMethod: Method? = null
+    private var rgDataRoadLimitField: Field? = null
+    private var rgDataGuidePointField: Field? = null
+    private var rgDataRoadNameField: Field? = null
+    private var guideTurnTypeField: Field? = null
+    private var guideDistField: Field? = null
+    private var reflectionLookupDone = false
+    private var bundleKeysLogged = false
+
+    /** 터널·지하차도에서 도로명이 비어 올 때 대신 쓸 마지막 도로명 */
+    private var lastKnownRoadName: String = ""
+    /** 로그용: 마지막으로 기록한 EDC gpsState (-1 = 아직 없음) */
+    private var lastLoggedGpsState: Int = -1
+
+    /** 터널·지하차도 표시 (짧은 깜빡임을 막으려고 몇 초 유지) */
+    private val roadAreaTagTracker = RoadAreaTagTracker()
+    /** 로그용: OPTECH 로 보내는 중인 구역 표시 (없으면 null) */
+    private var lastSentAreaTag: String? = null
+
+    /** 마지막으로 터널·GPS 끊김·맵매칭 실패가 감지된 시각 (복귀 후에도 잠시 제한속도 하락 보류) */
+    private var lastUnreliableLocationMs: Long = 0L
+
+    /**
+     * Tmap UI SDK 1.0.0.0163 의 EDC Bundle 키는 SDK 클래스(NavigationFragment$initNavigationController$4)에서
+     * 직접 확인한 이름을 쓴다. (공개 문서의 secondSdiInfo / nSdiBlockSertion 표기와 실제 키가 다름)
+     *
+     * @param decelForRearCam 후면 단속 카메라를 일반 카메라 타입으로 바꿔 보낼지
+     * @param fallbackSpeedMps Bundle 에 speedInKmPerHour 가 없을 때 쓸 GPS 속도(m/s)
+     */
+    fun extract(
+        bundle: Bundle,
+        ignoreMobileCam: Boolean,
+        decelForRearCam: Boolean,
+        fallbackSpeedMps: Double?
+    ): OptechNaviState {
+        val now = System.currentTimeMillis()
+        logBundleKeysOnce(bundle)
+        val rgSnapshot = readEngineRgData()
+
+        // 0. 주행 상태 (Tmap 이 계산한 속도, 터널·GPS·맵매칭)
+        val tmapSpeedKph = bundle.readInt("speedInKmPerHour")?.takeIf { it >= 0 }
+        val vehicleSpeedMps = tmapSpeedKph?.let { it / 3.6 } ?: fallbackSpeedMps
+        val gpsState = bundle.readInt("gpsState")
+        val isTunnel = bundle.readBoolean("isShadeArea") == true ||
+            gpsState == GPS_STATE_TUNNEL || gpsState == GPS_STATE_UNDERPASS
+        val isGpsLost = bundle.readBoolean("noLocationSignal") == true || gpsState == GPS_STATE_NO_SIGNAL
+        // 안전운전(경로 없음)에서는 1(경로 매칭 불가)·3·4(이탈)가 정상적으로 나올 수 있어 0(GPS 신뢰 불가)만 실패로 본다
+        val isMapMatchFailed = bundle.readInt("currentMapMatchStatus") == MAP_MATCH_GPS_UNTRUSTED
+        logGpsStateChange(gpsState)
+        if (isTunnel || isGpsLost || isMapMatchFailed) {
+            lastUnreliableLocationMs = now
+        }
+        val isLocationRecovering = lastUnreliableLocationMs > 0L &&
+            now - lastUnreliableLocationMs < LOCATION_RECOVERY_HOLD_MS
+
+        // 1. 도로 제한속도 (Tmap 엔진 getRecentRGData().nRoadLimitSpeed)
+        //    Bundle 의 limitSpeed 는 ObservableSDIData.getLimitSpeed() = "카메라(SDI) 안내 제한속도"라
+        //    도로 제한속도로 쓰면 카메라 값이 도로 값으로 들어간다. 카메라 안내가 없을 때만 예비로 쓴다.
+        val firstSdiRaw = bundle.get("firstSDIInfo")
+        val isSdiShowing = firstSdiRaw != null || bundle.readBoolean("showSDI") == true
+        val bundleLimit = bundle.readInt("limitSpeed") ?: 0
+        val candidateLimit = when {
+            rgSnapshot.roadLimitSpeed >= 30 -> rgSnapshot.roadLimitSpeed
+            !isSdiShowing && bundleLimit >= 30 -> bundleLimit
+            else -> -1
+        }
+        val previousConfirmedLimit = roadLimitStabilizer.confirmedLimit
+        val confirmedRoadLimit = roadLimitStabilizer.update(
+            candidateLimit  = candidateLimit,
+            nowMs           = now,
+            tbtTurnType     = rgSnapshot.tbtTurnType,
+            tbtDist         = rgSnapshot.tbtDist,
+            vehicleSpeedKph = vehicleSpeedMps?.let { it * 3.6 },
+            holdDrops       = isLocationRecovering
+        )
+        logRoadLimitDecision(candidateLimit, previousConfirmedLimit, confirmedRoadLimit)
+
+        // 2. 1차 안전정보 (firstSDIInfo)
+        val sdiObj = firstSdiRaw
+        if (sdiObj != null) {
+            lastSdiJsonStr = if (sdiObj is String) sdiObj else gson.toJson(sdiObj)
+            lastSdiUpdateMs = now
+        } else if (now - lastSdiUpdateMs > SDI_EXPIRE_MS) {
+            lastSdiJsonStr = null
+        }
+
+        // 이번 이벤트에 SDI 가 없어 이전 값을 재사용하는 경우, 그동안 달린 거리만큼 빼서 보낸다.
+        // (안 빼면 수신부가 이미 줄여 둔 거리가 이전 값으로 되돌아감 — RusiWay [TBT보정] 방식)
+        val firstSdiAgeMs = if (sdiObj != null) 0L else now - lastSdiUpdateMs
+        val firstSdiTraveledM = traveledDistanceM(firstSdiAgeMs, vehicleSpeedMps)
+
+        var sdiType = -1
+        var sdiSpeedLimit = -1
+        var sdiDist = -1
+        var sdiBlockType = -1
+        var sdiBlockSpeed = -1
+        var sdiBlockDist = -1
+
+        lastSdiJsonStr?.let { raw ->
+            try {
+                val sdiJson = JSONObject(raw)
+                var rawType = sdiJson.optInt("nSdiType", -1)
+                var rawSpeed = sdiJson.optInt("nSdiSpeedLimit", -1)
+                var rawDist = sdiJson.optInt("nSdiDist", -1)
+                val bSection = sdiJson.optBoolean("bSdiBlockSection", false)
+
+                rawType = mapRearCameraType(rawType, decelForRearCam)
+                if (rawType == 0 && rawSpeed > 0 && rawDist > 0) {
+                    rawType = 1
+                }
+                var blockDist = sdiJson.optInt("nSdiBlockDist", -1)
+                if (firstSdiTraveledM > 0) {
+                    if (rawDist > 0) {
+                        rawDist -= firstSdiTraveledM
+                        // 보정 결과 이미 지나쳤으면 보내지 않는다.
+                        if (rawDist <= 0) {
+                            rawType = -1
+                            rawSpeed = -1
+                            rawDist = -1
+                        }
+                    }
+                    if (blockDist > 0) blockDist = (blockDist - firstSdiTraveledM).coerceAtLeast(1)
+                }
+
+                // 거리를 모르는 과속방지턱은 보내지 않는다. (수신부는 받은 거리 그대로 35km/h 감속을 건다)
+                if (rawType == SDI_TYPE_SPEED_BUMP && rawDist <= 0) {
+                    rawType = -1
+                    rawSpeed = -1
+                    rawDist = -1
+                }
+                if (ignoreMobileCam && rawType == 7) {
+                    rawType = -1
+                    rawSpeed = -1
+                    rawDist = -1
+                }
+
+                sdiType = rawType
+                sdiSpeedLimit = rawSpeed
+                sdiDist = rawDist
+
+                sdiBlockType = when {
+                    rawType < 0 -> -1
+                    bSection -> if (rawType == 3) 3 else 2
+                    rawType == 2 -> 1
+                    else -> -1
+                }
+                // nSdiBlockSpeed = 구간단속 제한(권장) 속도, nSdiBlockAverageSpeed = 내 평균 속도 → 제한 속도를 쓴다
+                val blockSpeed = sdiJson.optInt("nSdiBlockSpeed", -1).takeIf { it > 0 }
+                    ?: if (rawType in SECTION_CAMERA_TYPES) rawSpeed else -1
+                if (rawType >= 0 && blockDist > 0) sdiBlockDist = blockDist
+                if (rawType >= 0 && blockSpeed > 0) sdiBlockSpeed = blockSpeed
+            } catch (_: Exception) {
+            }
+        }
+
+        // 3. 2차 안전정보 (secondSDIInfo -> nSdiPlus*)
+        val sdiPlusObj = bundle.get("secondSDIInfo")
+        if (sdiPlusObj != null) {
+            lastSdiPlusJsonStr = if (sdiPlusObj is String) sdiPlusObj else gson.toJson(sdiPlusObj)
+            lastSdiPlusUpdateMs = now
+        } else if (now - lastSdiPlusUpdateMs > SDI_EXPIRE_MS) {
+            lastSdiPlusJsonStr = null
+        }
+
+        val secondSdiAgeMs = if (sdiPlusObj != null) 0L else now - lastSdiPlusUpdateMs
+        val secondSdiTraveledM = traveledDistanceM(secondSdiAgeMs, vehicleSpeedMps)
+
+        var sdiPlusType = -1
+        var sdiPlusSpeedLimit = -1
+        var sdiPlusDist = -1
+
+        lastSdiPlusJsonStr?.let { raw ->
+            try {
+                val plusJson = JSONObject(raw)
+                val secondSdiType = mapRearCameraType(plusJson.optInt("nSdiType", -1), decelForRearCam)
+                val secondSdiSpeedLimit = plusJson.optInt("nSdiSpeedLimit", -1)
+                val rawSecondSdiDist = plusJson.optInt("nSdiDist", -1)
+                val secondSdiDist = if (rawSecondSdiDist > 0 && secondSdiTraveledM > 0) {
+                    rawSecondSdiDist - secondSdiTraveledM
+                } else {
+                    rawSecondSdiDist
+                }
+                val isPassedAfterCompensation = rawSecondSdiDist > 0 && secondSdiDist <= 0
+                // 거리를 모르는 과속방지턱은 보내지 않는다.
+                val isUnknownDistBump = secondSdiType == SDI_TYPE_SPEED_BUMP && secondSdiDist <= 0
+                if (!isUnknownDistBump && !isPassedAfterCompensation) {
+                    sdiPlusType = secondSdiType
+                    sdiPlusSpeedLimit = secondSdiSpeedLimit
+                    sdiPlusDist = secondSdiDist
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        return OptechNaviState(
+            roadLimitSpeed = confirmedRoadLimit,
+            sdiType = sdiType,
+            sdiDist = sdiDist,
+            sdiSpeedLimit = sdiSpeedLimit,
+            sdiPlusType = sdiPlusType,
+            sdiPlusDist = sdiPlusDist,
+            sdiPlusSpeedLimit = sdiPlusSpeedLimit,
+            sdiBlockType = sdiBlockType,
+            sdiBlockSpeed = sdiBlockSpeed,
+            sdiBlockDist = sdiBlockDist,
+            tbtTurnType = rgSnapshot.tbtTurnType,
+            tbtDist = rgSnapshot.tbtDist,
+            roadName = buildRoadNameForOptech(bundle.readString("currentRoadName").ifEmpty { rgSnapshot.roadName }, gpsState, now),
+            updatedAtMs = now,
+            isTunnel = isTunnel,
+            isGpsLost = isGpsLost,
+            isMapMatchFailed = isMapMatchFailed
+        )
+    }
+
+    fun reset() {
+        lastSdiJsonStr = null
+        lastSdiUpdateMs = 0L
+        lastSdiPlusJsonStr = null
+        lastSdiPlusUpdateMs = 0L
+        roadLimitStabilizer.reset()
+        lastLoggedPendingLimit = -1
+        lastLoggedPendingRiseLimit = -1
+        lastUnreliableLocationMs = 0L
+        lastKnownRoadName = ""
+        lastLoggedGpsState = -1
+        roadAreaTagTracker.reset()
+        lastSentAreaTag = null
+    }
+
+    /**
+     * OPTECH 화면 하단에 보일 도로명. 터널·지하차도면 "[터널]" / "[지하차도]" 를 붙인다.
+     * (OPTECH 수신부에는 터널 필드가 없어 도로명 글자로만 전달할 수 있다. 주행 제어에는 쓰이지 않음)
+     *  - 표시는 마지막 감지 뒤 3초 유지한다 (입구·출구에서 1초씩 깜빡이는 것 방지).
+     *  - Tmap 도로명이 비어 오면 마지막 도로명을 쓴다. 수신부는 빈 도로명을 받으면 이전 이름을 그대로 두므로,
+     *    빈 값을 보내면 "[지하차도]" 표시가 나타나지 않거나, 벗어난 뒤에도 계속 남는다.
+     */
+    private fun buildRoadNameForOptech(currentRoadName: String, gpsState: Int?, nowMs: Long): String {
+        if (currentRoadName.isNotEmpty()) lastKnownRoadName = currentRoadName
+        val baseRoadName = currentRoadName.ifEmpty { lastKnownRoadName }
+        val areaTag = roadAreaTagTracker.update(gpsState, nowMs)
+        val roadNameForOptech = if (areaTag != null) composeRoadName(baseRoadName, areaTag) else baseRoadName
+
+        if (areaTag != lastSentAreaTag) {
+            if (areaTag != null) {
+                BridgeLog.d("[도로명] OPTECH 표시 시작: '$roadNameForOptech'")
+            } else {
+                BridgeLog.d("[도로명] OPTECH 표시 끝: '${roadNameForOptech.ifEmpty { "(도로명 없음)" }}'")
+            }
+            lastSentAreaTag = areaTag
+        }
+        return roadNameForOptech
+    }
+
+    /**
+     * gpsState 변화 기록. 1(약함) ↔ 2(양호)는 실내·도심에서 몇 초마다 바뀌어 기록하지 않고,
+     * 0(신호 없음)·3(터널)·4(지하차도)로 들어가거나 나올 때만 남긴다.
+     */
+    private fun logGpsStateChange(gpsState: Int?) {
+        val gpsStateValue = gpsState ?: -1
+        if (gpsStateValue == lastLoggedGpsState) return
+        val isNotableChange = gpsStateValue in NOTABLE_GPS_STATES || lastLoggedGpsState in NOTABLE_GPS_STATES
+        if (lastLoggedGpsState != -1 && isNotableChange) {
+            BridgeLog.d("[위치] gpsState $lastLoggedGpsState -> $gpsStateValue (${gpsStateLabel(gpsStateValue)})")
+        }
+        lastLoggedGpsState = gpsStateValue
+    }
+
+    private fun Bundle.readInt(key: String): Int? = (get(key) as? Number)?.toInt()
+
+    private fun Bundle.readBoolean(key: String): Boolean? = get(key) as? Boolean
+
+    private fun Bundle.readString(key: String): String = (get(key) as? String)?.trim().orEmpty()
+
+    private fun logRoadLimitDecision(candidateLimit: Int, previousLimit: Int, confirmedLimit: Int) {
+        if (confirmedLimit != previousLimit) {
+            BridgeLog.d("[제한속도] 반영 $previousLimit -> $confirmedLimit (후보=$candidateLimit)")
+        }
+        val pendingLimit = roadLimitStabilizer.pendingLimit
+        if (pendingLimit != lastLoggedPendingLimit) {
+            if (pendingLimit > 0) {
+                BridgeLog.d("[제한속도] 하락 보류 시작: 현재=$confirmedLimit 후보=$pendingLimit (분기점 오매칭 방지)")
+            }
+            lastLoggedPendingLimit = pendingLimit
+        }
+        val pendingRiseLimit = roadLimitStabilizer.pendingRiseLimit
+        if (pendingRiseLimit != lastLoggedPendingRiseLimit) {
+            if (pendingRiseLimit > 0) {
+                BridgeLog.d("[제한속도] 큰 상승 보류 시작: 현재=$confirmedLimit 후보=$pendingRiseLimit (옆 도로·고가 오매칭 방지)")
+            }
+            lastLoggedPendingRiseLimit = pendingRiseLimit
+        }
+    }
+
+    /** 실차 검증용: EDC Bundle 에 어떤 키가 오는지 세션당 1회 기록 */
+    private fun logBundleKeysOnce(bundle: Bundle) {
+        if (bundleKeysLogged) return
+        bundleKeysLogged = true
+        try {
+            val keyDescriptions = bundle.keySet().sorted().joinToString(", ") { key ->
+                val value = bundle.get(key)
+                val valuePreview = value?.toString()?.take(60).orEmpty()
+                "$key(${value?.javaClass?.simpleName ?: "null"})=$valuePreview"
+            }
+            BridgeLog.d("[EDC] Bundle 키: $keyDescriptions")
+        } catch (e: Exception) {
+            BridgeLog.d("[EDC] Bundle 키 기록 실패: ${e.message}")
+        }
+    }
+
+    private data class EngineRgSnapshot(
+        val roadLimitSpeed: Int = -1,
+        val tbtTurnType: Int = -1,
+        val tbtDist: Int = -1,
+        val roadName: String = ""
+    )
+
+    private fun readEngineRgData(): EngineRgSnapshot {
+        return try {
+            if (sdkManagerCompanion == null) {
+                val cls = Class.forName("com.skt.tmap.engine.navigation.SDKManager")
+                sdkManagerCompanion = cls.getField("Companion").get(null)
+                getInstanceMethod = sdkManagerCompanion?.javaClass?.getMethod("getInstance")
+            }
+            val sdkManager = getInstanceMethod?.invoke(sdkManagerCompanion) ?: return EngineRgSnapshot()
+            if (getRecentRGDataMethod == null) {
+                getRecentRGDataMethod = sdkManager.javaClass.getMethod("getRecentRGData")
+            }
+            val rgData = getRecentRGDataMethod?.invoke(sdkManager) ?: return EngineRgSnapshot()
+
+            if (!reflectionLookupDone) {
+                reflectionLookupDone = true
+                rgDataRoadLimitField = findField(rgData.javaClass, "nRoadLimitSpeed")
+                rgDataGuidePointField = findField(rgData.javaClass, "stGuidePoint")
+                rgDataRoadNameField = findField(rgData.javaClass, "szPosRoadName", "szRoadName", "roadName")
+                logRgFieldLookup(rgData)
+            }
+
+            val rawLimit = rgDataRoadLimitField?.getInt(rgData) ?: 0
+            val roadLimit = decodeEngineRoadLimit(rawLimit)
+
+            var tbtTurn = -1
+            var tbtDist = -1
+            val guidePoint = rgDataGuidePointField?.get(rgData)
+            if (guidePoint != null) {
+                if (guideTurnTypeField == null) {
+                    guideTurnTypeField = findField(guidePoint.javaClass, "nTBTTurnType")
+                }
+                if (guideDistField == null) {
+                    guideDistField = findField(guidePoint.javaClass, "nTBTDist")
+                }
+                val rawTurn = guideTurnTypeField?.get(guidePoint)
+                val turnVal = when (rawTurn) {
+                    is Short -> rawTurn.toInt()
+                    is Number -> rawTurn.toInt()
+                    else -> -1
+                }
+                val distVal = (guideDistField?.get(guidePoint) as? Number)?.toInt() ?: -1
+                if (turnVal > 0 && distVal > 0) {
+                    tbtTurn = turnVal
+                    tbtDist = distVal
+                }
+            }
+
+            val roadName = (rgDataRoadNameField?.get(rgData) as? String)?.trim().orEmpty()
+            EngineRgSnapshot(
+                roadLimitSpeed = roadLimit,
+                tbtTurnType = tbtTurn,
+                tbtDist = tbtDist,
+                roadName = roadName
+            )
+        } catch (_: Throwable) {
+            EngineRgSnapshot()
+        }
+    }
+
+    /**
+     * 실차 검증용: 엔진 RG 데이터에서 필드를 찾았는지 1회 기록.
+     * 도로명 필드를 못 찾았으면 이름에 road/name 이 들어간 public 필드 목록과 현재 값을 남겨,
+     * 실제 필드 이름을 확인할 수 있게 한다. (RusiWay 는 도로명을 Tmap 엔진에서 읽지 않아 참고할 이름이 없음)
+     */
+    private fun logRgFieldLookup(rgData: Any) {
+        BridgeLog.d(
+            "[RG] ${rgData.javaClass.name} 필드 확인: " +
+                "nRoadLimitSpeed=${rgDataRoadLimitField != null}, " +
+                "stGuidePoint=${rgDataGuidePointField != null}, " +
+                "도로명=${rgDataRoadNameField?.name ?: "못 찾음"}"
+        )
+        if (rgDataRoadNameField != null) return
+        try {
+            val roadNameCandidates = rgData.javaClass.fields
+                .filter { field ->
+                    val lowerName = field.name.lowercase()
+                    lowerName.contains("road") || lowerName.contains("name")
+                }
+                .joinToString(", ") { field ->
+                    val valuePreview = try { field.get(rgData)?.toString()?.take(40) } catch (_: Exception) { "?" }
+                    "${field.name}:${field.type.simpleName}=$valuePreview"
+                }
+            BridgeLog.d("[RG] 도로명 후보 필드: ${roadNameCandidates.ifEmpty { "없음" }}")
+        } catch (e: Exception) {
+            BridgeLog.d("[RG] 도로명 후보 조회 실패: ${e.message}")
+        }
+    }
+
+    private fun findField(cls: Class<*>, vararg names: String): Field? {
+        for (name in names) {
+            try {
+                return cls.getField(name).apply { isAccessible = true }
+            } catch (_: NoSuchFieldException) {
+            }
+        }
+        return null
+    }
+
+    companion object {
+        private const val SDI_EXPIRE_MS = 2000L
+
+        /** 터널·GPS 끊김 복귀 후에도 제한속도 하락을 보류하는 시간 (RusiWay GpsLossState 와 같은 10초) */
+        private const val LOCATION_RECOVERY_HOLD_MS = 10_000L
+
+        // EDC gpsState (TMAP 문서: 0 NO_SIGNAL, 1 BAD, 2 GOOD, 3 TUNNEL, 4 UNDERPASS)
+        private const val GPS_STATE_NO_SIGNAL = 0
+        private const val GPS_STATE_TUNNEL = 3
+        private const val GPS_STATE_UNDERPASS = 4
+        /** 로그로 남길 gpsState (신호 없음·터널·지하차도) */
+        private val NOTABLE_GPS_STATES = setOf(GPS_STATE_NO_SIGNAL, GPS_STATE_TUNNEL, GPS_STATE_UNDERPASS)
+        private const val TUNNEL_TAG = "[터널]"
+        private const val UNDERPASS_TAG = "[지하차도]"
+
+        /** 터널·지하차도 표시 (해당 없으면 null) */
+        fun roadAreaTag(gpsState: Int?): String? = when (gpsState) {
+            GPS_STATE_TUNNEL    -> TUNNEL_TAG
+            GPS_STATE_UNDERPASS -> UNDERPASS_TAG
+            else                -> null
+        }
+
+        /**
+         * 도로명 + 구역 표시. OPTECH 화면·블랙박스는 ':' 앞까지만 도로명으로 쓰므로 도로명 안의 ':' 는 공백으로 바꾼다.
+         * 예) ("경인로", "[터널]") → "경인로 [터널]",  ("", "[지하차도]") → "[지하차도]"
+         */
+        fun composeRoadName(roadName: String, areaTag: String): String {
+            val safeRoadName = roadName.replace(':', ' ').trim()
+            return if (safeRoadName.isEmpty()) areaTag else "$safeRoadName $areaTag"
+        }
+
+        fun gpsStateLabel(gpsState: Int): String = when (gpsState) {
+            GPS_STATE_NO_SIGNAL -> "신호 없음"
+            1                   -> "약함"
+            2                   -> "양호"
+            GPS_STATE_TUNNEL    -> "터널"
+            GPS_STATE_UNDERPASS -> "지하차도"
+            else                -> "알 수 없음"
+        }
+
+        // EDC currentMapMatchStatus 0 = 수신한 GPS 데이터를 신뢰할 수 없음
+        private const val MAP_MATCH_GPS_UNTRUSTED = 0
+
+        /** 구간단속 관련 카메라 타입 (2 시작, 3 끝, 4 구간 중) */
+        private val SECTION_CAMERA_TYPES = setOf(2, 3, 4)
+
+        /**
+         * 후면 단속 카메라 → OPTECH 수신부가 감속에 쓰는 타입(0,1,2,3,4,7,8)으로 변환.
+         * 75 후면 과속 → 1 고정식, 76 후면 신호과속 → 0 신호과속,
+         * 86/88 후면 (신호과속)구간단속 시점 → 2 구간 시작, 87/89 종점 → 3 구간 끝
+         */
+        private val REAR_CAMERA_TYPE_MAP = mapOf(
+            75 to 1,
+            76 to 0,
+            86 to 2,
+            87 to 3,
+            88 to 2,
+            89 to 3
+        )
+
+        fun mapRearCameraType(sdiType: Int, decelForRearCam: Boolean): Int {
+            if (!decelForRearCam) return sdiType
+            return REAR_CAMERA_TYPE_MAP[sdiType] ?: sdiType
+        }
+
+        /** 재사용 SDI 의 경과 시간 동안 달린 거리(m). 속도를 모르거나 경과 0 이면 0. */
+        fun traveledDistanceM(elapsedMs: Long, vehicleSpeedMps: Double?): Int {
+            if (vehicleSpeedMps == null || elapsedMs <= 0) return 0
+            val boundedElapsedMs = elapsedMs.coerceAtMost(SDI_EXPIRE_MS)
+            return (vehicleSpeedMps * boundedElapsedMs / 1000.0).toInt()
+        }
+        private const val SDI_TYPE_SPEED_BUMP = 22
+        private const val ENCODED_ROAD_LIMIT_MIN = 200
+
+        /**
+         * Tmap 엔진 nRoadLimitSpeed 디코딩. OPTECH road_speed_limiter.py 와 같은 규칙:
+         * 200 이상이면 인코딩 값((x - 20) / 10, 예: 820 → 80), 그 미만 양수는 평문 km/h.
+         */
+        fun decodeEngineRoadLimit(rawLimit: Int): Int = when {
+            rawLimit >= ENCODED_ROAD_LIMIT_MIN -> (rawLimit - 20) / 10
+            rawLimit > 0                       -> rawLimit
+            else                               -> -1
+        }
+    }
+}

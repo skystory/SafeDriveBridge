@@ -1,0 +1,4 @@
+<resources>
+    <!-- 화면에 보이는 앱 이름 (런처, 앱 상단 제목, 알림 제목) -->
+    <string name="app_name">safedrive</string>
+</resources>

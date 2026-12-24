@@ -1,0 +1,31 @@
+<resources>
+    <style name="Theme.SafeDriveBridge" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/bg_dark</item>
+        <item name="android:statusBarColor">@color/bg_dark</item>
+        <item name="android:navigationBarColor">@color/bg_dark</item>
+        <item name="colorPrimary">@color/accent_blue</item>
+        <item name="colorPrimaryVariant">@color/accent_blue</item>
+        <item name="colorOnPrimary">@color/text_on_accent</item>
+        <item name="colorSecondary">@color/accent_blue</item>
+        <item name="colorOnSecondary">@color/text_on_accent</item>
+        <!-- 스위치·라디오·입력칸 강조색 -->
+        <item name="colorControlActivated">@color/accent_blue</item>
+        <item name="colorControlNormal">@color/text_secondary</item>
+        <item name="materialButtonStyle">@style/Widget.SafeDriveBridge.Button</item>
+    </style>
+
+    <!-- 버튼: 그림자 없이 평평하고 둥글게, 영문 대문자 변환 없음 -->
+    <style name="Widget.SafeDriveBridge.Button" parent="Widget.MaterialComponents.Button.UnelevatedButton">
+        <item name="cornerRadius">14dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- 앱 시작 중(첫 화면이 그려지기 전) 보이는 테마. MainActivity 가 onCreate 에서 기본 테마로 바꾼다. -->
+    <style name="Theme.SafeDriveBridge.Launch">
+        <item name="android:windowBackground">@drawable/splash_screen</item>
+    </style>
+</resources>

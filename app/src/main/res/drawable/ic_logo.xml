@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 앱 안에서 쓰는 로고 (헤더, Android 11 이하 시작 화면): 앱 아이콘과 같은 그림 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 배경: 둥근 사각형 -->
+    <path android:pathData="M24,0 h60 a24,24 0 0 1 24,24 v60 a24,24 0 0 1 -24,24 h-60 a24,24 0 0 1 -24,-24 v-60 a24,24 0 0 1 24,-24 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:startColor="#FF141B2D"
+                android:endColor="#FF0B0F19" />
+        </aapt:attr>
+    </path>
+    <!-- 테두리: 아주 옅은 선 (어두운 화면 위에서 로고 경계가 보이도록) -->
+    <path
+        android:pathData="M24,0.75 h60 a23.25,23.25 0 0 1 23.25,23.25 v60 a23.25,23.25 0 0 1 -23.25,23.25 h-60 a23.25,23.25 0 0 1 -23.25,-23.25 v-60 a23.25,23.25 0 0 1 23.25,-23.25 z"
+        android:strokeColor="#33FFFFFF"
+        android:strokeWidth="1.5" />
+    <!-- 전경을 1.45배 -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="1.45"
+        android:scaleY="1.45">
+        <!-- 방패 (선) -->
+        <path
+            android:pathData="M54,25 C61,28.5 69,30.5 76.5,31 L76.5,52 C76.5,66 67,77 54,83 C41,77 31.5,66 31.5,52 L31.5,31 C39,30.5 47,28.5 54,25 Z"
+            android:strokeWidth="4"
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="30"
+                    android:startY="24"
+                    android:endX="78"
+                    android:endY="86"
+                    android:startColor="#FF22D3EE"
+                    android:endColor="#FF34D399" />
+            </aapt:attr>
+        </path>
+        <!-- 연결 신호 -->
+        <path
+            android:pathData="M49,39 A7,7 0 0 1 59,39"
+            android:strokeWidth="3"
+            android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="30"
+                    android:startY="24"
+                    android:endX="78"
+                    android:endY="86"
+                    android:startColor="#FF22D3EE"
+                    android:endColor="#FF34D399" />
+            </aapt:attr>
+        </path>
+        <path
+            android:fillColor="#FF34D399"
+            android:pathData="M52.1,41.5 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0 Z" />
+        <!-- 차량 정면 (선) -->
+        <path
+            android:pathData="M42.5,57 L46,49 C46.6,47.6 47.9,46.8 49.4,46.8 L58.6,46.8 C60.1,46.8 61.4,47.6 62,49 L65.5,57"
+            android:strokeColor="#FFF8FAFC"
+            android:strokeWidth="3.2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M44,56.5 L64,56.5 A4,4 0 0 1 68,60.5 L68,63.5 A4,4 0 0 1 64,67.5 L44,67.5 A4,4 0 0 1 40,63.5 L40,60.5 A4,4 0 0 1 44,56.5 Z"
+            android:strokeColor="#FFF8FAFC"
+            android:strokeWidth="3.2" />
+        <path
+            android:fillColor="#FFF8FAFC"
+            android:pathData="M44.2,62 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0 Z M60.2,62 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0 Z" />
+    </group>
+</vector>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  어댑티브 아이콘 (Android 8 이상).
+  배경·전경은 벡터 대신 PNG(mipmap-*dpi/ic_launcher_bg·fg)를 쓴다.
+  APK 설치 화면, 일부 파일 관리자, PIP 전환 화면처럼 그라데이션 벡터를 그리지 못하는 곳에서
+  기본 안드로이드 아이콘이 나오던 문제 대응. 단색(테마) 아이콘만 벡터.
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@mipmap/ic_launcher_bg" />
+    <foreground android:drawable="@mipmap/ic_launcher_fg" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>

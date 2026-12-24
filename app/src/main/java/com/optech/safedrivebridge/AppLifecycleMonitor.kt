@@ -1,0 +1,62 @@
+package com.optech.safedrivebridge
+
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
+
+/**
+ * 앱 화면이 보이는지(포그라운드·PIP) 백그라운드인지 추적하고,
+ * 서비스가 "앱 완전 종료"를 요청할 수 있게 연결해 준다.
+ *
+ *  - 시작된(started) 화면이 하나라도 있으면 보이는 상태. PIP 창은 started 상태라 보이는 것으로 본다.
+ *    설정 화면으로 넘어갈 때도 MainActivity 는 멈추지만 SettingsActivity 가 시작되므로 보이는 상태다.
+ *  - 시작된 화면이 하나도 없으면 백그라운드. 그 시각을 backgroundSinceMs 에 남긴다.
+ */
+object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
+
+    private var isRegistered = false
+    private var startedActivityCount = 0
+
+    /** 백그라운드로 간 시각 (화면이 보이는 중이면 0) */
+    @Volatile
+    var backgroundSinceMs: Long = 0L
+        private set
+
+    val isInBackground: Boolean
+        get() = backgroundSinceMs > 0L
+
+    /**
+     * 서비스 → 화면 쪽 "완전 종료" 요청 처리기. MainActivity 가 살아 있는 동안 등록해 둔다.
+     * (백그라운드에서는 서비스가 화면을 새로 띄울 수 없어서, 살아 있는 화면에 직접 요청한다)
+     */
+    @Volatile
+    var exitRequestHandler: ((exitReason: String) -> Unit)? = null
+
+    fun register(application: Application) {
+        if (isRegistered) return
+        isRegistered = true
+        application.registerActivityLifecycleCallbacks(this)
+    }
+
+    override fun onActivityStarted(activity: Activity) {
+        startedActivityCount++
+        if (backgroundSinceMs > 0L) {
+            BridgeLog.d("[앱] 화면으로 돌아옴")
+        }
+        backgroundSinceMs = 0L
+    }
+
+    override fun onActivityStopped(activity: Activity) {
+        startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+        if (startedActivityCount == 0 && !activity.isChangingConfigurations) {
+            backgroundSinceMs = System.currentTimeMillis()
+            BridgeLog.d("[앱] 백그라운드로 이동")
+        }
+    }
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+    override fun onActivityResumed(activity: Activity) {}
+    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+    override fun onActivityDestroyed(activity: Activity) {}
+}

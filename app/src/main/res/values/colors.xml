@@ -1,0 +1,17 @@
+<resources>
+    <!-- 라인 · 다크 네온 팔레트 (앱 아이콘과 같은 색) -->
+    <color name="bg_dark">#0B0F19</color>
+    <color name="card_dark">#131A2A</color>
+    <color name="card_border">#232C3D</color>
+
+    <!-- 브랜드 포인트색: 아이콘 방패의 청록 (이름은 예전 코드와 맞추려고 accent_blue 유지) -->
+    <color name="accent_blue">#22D3EE</color>
+    <color name="accent_green">#34D399</color>
+    <color name="accent_amber">#FBBF24</color>
+    <color name="accent_red">#FB7185</color>
+
+    <color name="text_primary">#F1F5F9</color>
+    <color name="text_secondary">#94A3B8</color>
+    <!-- 밝은 포인트색 버튼 위 글자색 -->
+    <color name="text_on_accent">#06121A</color>
+</resources>

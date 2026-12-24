@@ -1,0 +1,208 @@
+package com.optech.safedrivebridge
+
+import android.app.Activity
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import androidx.core.content.ContextCompat
+import androidx.core.widget.doAfterTextChanged
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import com.optech.safedrivebridge.databinding.ActivitySettingsBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class SettingsActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivitySettingsBinding
+    private lateinit var prefs: BridgePrefs
+
+    /** 저장 위치(다운로드 폴더 등)를 사용자가 고르는 시스템 파일 저장 화면 */
+    private val logFileSaveLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { selectedFileUri: Uri? ->
+        if (selectedFileUri != null) {
+            exportLogFile(selectedFileUri)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivitySettingsBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        SystemBarInsets.applyPadding(binding.root)
+        prefs = BridgePrefs(this)
+        BridgeLog.init(this)
+
+        binding.etSettingsApiKey.setText(prefs.tmapApiKey)
+        binding.etSettingsTargetIp.setText(prefs.targetIp)
+        val checkedNetworkButtonId = when (prefs.networkMode) {
+            BridgeNetworkMode.AUTO    -> R.id.rbNetworkAuto
+            BridgeNetworkMode.WIFI    -> R.id.rbNetworkWifi
+            BridgeNetworkMode.HOTSPOT -> R.id.rbNetworkHotspot
+        }
+        binding.rgNetworkMode.check(checkedNetworkButtonId)
+        binding.swIgnoreMobileCam.isChecked = prefs.ignoreMobileCam
+        binding.swRearCamDecel.isChecked = prefs.decelForRearCam
+        binding.swMuteTmap.isChecked = prefs.muteTmapVoice
+        binding.rgLeaveAction.check(if (prefs.autoPipOnLeave) R.id.rbLeavePip else R.id.rbLeaveBackground)
+        binding.swAutoStart.isChecked = prefs.autoStartOnLaunch
+        binding.swAutoExitDisconnected.isChecked = prefs.autoExitWhenDisconnected
+
+        binding.btnBack.setOnClickListener { finish() }
+
+        binding.btnSaveSettings.setOnClickListener {
+            val newKey = binding.etSettingsApiKey.text.toString().trim()
+            if (newKey.isEmpty()) {
+                Toast.makeText(this, "Tmap API App Key를 입력하세요.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+
+            prefs.tmapApiKey = newKey
+            prefs.targetIp = binding.etSettingsTargetIp.text.toString().trim()
+            prefs.networkMode = when (binding.rgNetworkMode.checkedRadioButtonId) {
+                R.id.rbNetworkWifi    -> BridgeNetworkMode.WIFI
+                R.id.rbNetworkHotspot -> BridgeNetworkMode.HOTSPOT
+                else                  -> BridgeNetworkMode.AUTO
+            }
+            prefs.ignoreMobileCam = binding.swIgnoreMobileCam.isChecked
+            prefs.decelForRearCam = binding.swRearCamDecel.isChecked
+            prefs.muteTmapVoice = binding.swMuteTmap.isChecked
+            prefs.autoPipOnLeave = binding.rgLeaveAction.checkedRadioButtonId == R.id.rbLeavePip
+            prefs.autoStartOnLaunch = binding.swAutoStart.isChecked
+            prefs.autoExitWhenDisconnected = binding.swAutoExitDisconnected.isChecked
+
+            Toast.makeText(this, "설정이 저장되었습니다.", Toast.LENGTH_SHORT).show()
+            setResult(Activity.RESULT_OK)
+            finish()
+        }
+
+        setupLogSection()
+        setupApiKeyTest()
+    }
+
+    /** 키 입력란 오른쪽 "연동 테스트" → 키 아래에 결과 표시 */
+    private fun setupApiKeyTest() {
+        binding.btnTestApiKey.setOnClickListener {
+            val appKeyToTest = binding.etSettingsApiKey.text.toString().trim()
+            if (appKeyToTest.isEmpty()) {
+                showApiKeyStatus("키를 입력해 주세요.", R.color.accent_amber)
+                return@setOnClickListener
+            }
+            binding.btnTestApiKey.isEnabled = false
+            showApiKeyStatus("확인 중...", R.color.text_secondary)
+
+            lifecycleScope.launch {
+                val keyCheckResult = withContext(Dispatchers.IO) { TmapPoiSearchClient.checkAppKey(appKeyToTest) }
+                binding.btnTestApiKey.isEnabled = true
+                when (keyCheckResult) {
+                    AppKeyCheckResult.Usable ->
+                        showApiKeyStatus("✓ 사용 가능", R.color.accent_green)
+                    is AppKeyCheckResult.Rejected -> {
+                        val reasonText = when (keyCheckResult.httpCode) {
+                            401  -> "등록되지 않았거나 잘못된 키입니다"
+                            403  -> "이 키에 장소검색 권한이 없습니다 (SK open API 에서 TMAP 상품 신청 확인)"
+                            429  -> "사용량을 초과했습니다"
+                            else -> "키를 사용할 수 없습니다"
+                        }
+                        val serverDetail = keyCheckResult.serverMessage.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
+                        showApiKeyStatus("✗ $reasonText (HTTP ${keyCheckResult.httpCode})$serverDetail", R.color.accent_red)
+                    }
+                    is AppKeyCheckResult.Unreachable ->
+                        showApiKeyStatus("확인 실패: 인터넷 연결을 확인해 주세요. (${keyCheckResult.reason})", R.color.accent_amber)
+                }
+            }
+        }
+
+        // 키를 고치면 이전 테스트 결과는 의미가 없으므로 숨긴다
+        binding.etSettingsApiKey.doAfterTextChanged {
+            binding.tvApiKeyStatus.visibility = View.GONE
+        }
+    }
+
+    private fun showApiKeyStatus(statusText: String, statusColorResId: Int) {
+        binding.tvApiKeyStatus.text = statusText
+        binding.tvApiKeyStatus.setTextColor(ContextCompat.getColor(this, statusColorResId))
+        binding.tvApiKeyStatus.visibility = View.VISIBLE
+    }
+
+    private fun setupLogSection() {
+        binding.swLogEnabled.isChecked = prefs.logEnabled
+        // 로그 기록 여부는 저장 버튼 없이 바로 적용
+        binding.swLogEnabled.setOnCheckedChangeListener { _, isLogEnabled ->
+            prefs.logEnabled = isLogEnabled
+            BridgeLog.setEnabled(isLogEnabled)
+            Toast.makeText(
+                this,
+                if (isLogEnabled) "로그 기록을 시작합니다." else "로그 기록을 중지합니다.",
+                Toast.LENGTH_SHORT
+            ).show()
+            refreshLogSize()
+        }
+
+        binding.btnExportLog.setOnClickListener {
+            if (BridgeLog.totalLogBytes() == 0L) {
+                Toast.makeText(this, "저장된 로그가 없습니다. 로그 기록을 켜고 주행해 주세요.", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            val fileTimestamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.KOREA).format(Date())
+            logFileSaveLauncher.launch("SafeDriveBridge_log_$fileTimestamp.txt")
+        }
+
+        binding.btnClearLog.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("로그 삭제")
+                .setMessage("지금까지 쌓인 로그를 모두 지웁니다. 되돌릴 수 없습니다.")
+                .setPositiveButton("삭제") { _, _ ->
+                    lifecycleScope.launch {
+                        withContext(Dispatchers.IO) { BridgeLog.clear() }
+                        refreshLogSize()
+                        Toast.makeText(this@SettingsActivity, "로그를 삭제했습니다.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .setNegativeButton("취소", null)
+                .show()
+        }
+
+        refreshLogSize()
+    }
+
+    private fun exportLogFile(selectedFileUri: Uri) {
+        lifecycleScope.launch {
+            val exportedBytes = withContext(Dispatchers.IO) {
+                try {
+                    contentResolver.openOutputStream(selectedFileUri)?.use { fileOutput ->
+                        BridgeLog.exportTo(fileOutput)
+                    } ?: -1L
+                } catch (_: Exception) {
+                    -1L
+                }
+            }
+            val resultMessage = if (exportedBytes >= 0) {
+                "로그 파일을 저장했습니다. (${formatLogSize(exportedBytes)})"
+            } else {
+                "로그 파일 저장에 실패했습니다."
+            }
+            Toast.makeText(this@SettingsActivity, resultMessage, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun refreshLogSize() {
+        lifecycleScope.launch {
+            val totalLogBytes = withContext(Dispatchers.IO) { BridgeLog.totalLogBytes() }
+            binding.tvLogSize.text = "누적 로그: ${formatLogSize(totalLogBytes)}"
+        }
+    }
+
+    private fun formatLogSize(logBytes: Long): String = when {
+        logBytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", logBytes / (1024.0 * 1024.0))
+        else                    -> "${(logBytes + 1023) / 1024} KB"
+    }
+}

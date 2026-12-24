@@ -1,0 +1,617 @@
+package com.optech.safedrivebridge
+
+import android.Manifest
+import android.app.Activity
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.util.Rational
+import android.view.View
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.optech.safedrivebridge.databinding.ActivityMainBinding
+import com.tmapmobility.tmap.tmapsdk.ui.data.MapSetting
+import com.tmapmobility.tmap.tmapsdk.ui.fragment.NavigationFragment
+import com.tmapmobility.tmap.tmapsdk.ui.util.TmapUISDK
+import kotlinx.coroutines.launch
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var prefs: BridgePrefs
+
+    private var navigationFragment: NavigationFragment? = null
+    private var initializedApiKey: String? = null
+    private var isInitializingSdk = false
+    private var openingSettings = false
+
+    /** 종료 버튼을 여러 번 눌러도 종료 처리는 한 번만 */
+    private var isExitingApp = false
+
+    /** PIP 버튼 아이콘(시작/중지)을 서비스 상태가 바뀔 때만 다시 만들기 위한 마지막 반영 상태 */
+    private var lastPipServiceRunning: Boolean? = null
+
+    /** PIP 창의 시작/중지, 종료 버튼 클릭 수신 */
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_PIP_TOGGLE -> togglePipBridge()
+                ACTION_PIP_EXIT   -> exitApp()
+            }
+        }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val fineGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fineGranted) {
+            startBridgeFlow()
+        } else {
+            Toast.makeText(this, "위치 권한이 있어야 Tmap 안전정보를 받을 수 있습니다.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val settingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            applyVoiceMuteSetting()
+            updatePipParams()
+            if (prefs.tmapApiKey.isNotEmpty() && prefs.tmapApiKey != initializedApiKey) {
+                initializedApiKey = null
+                checkPermissionsAndStart()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // 시작 화면(로고) 테마 → 기본 테마로 교체 (첫 화면이 그려지면 시작 화면이 사라진다)
+        setTheme(R.style.Theme_SafeDriveBridge)
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        // 일반 화면만 상태바 아래로 내림 (PIP 화면은 시스템 바가 없으므로 제외)
+        SystemBarInsets.applyPadding(binding.normalContentContainer)
+        prefs = BridgePrefs(this)
+        BridgeLog.init(this)
+        // 백그라운드 여부 추적 + 서비스의 자동 종료 요청을 이 화면이 받아 완전 종료한다
+        AppLifecycleMonitor.register(application)
+        AppLifecycleMonitor.exitRequestHandler = { exitApp() }
+
+        // 알림의 "앱 종료"로 앱이 새로 열린 경우: 화면을 준비하지 않고 바로 종료
+        if (intent?.action == ACTION_EXIT_APP) {
+            exitApp()
+            return
+        }
+
+        updatePipModeVisibility(isInPictureInPictureMode)
+        setupButtons()
+        registerPipActionReceiver()
+        registerBackKeyExitDialog()
+        observeUiState()
+
+        if (prefs.tmapApiKey.isEmpty()) {
+            // 처음 실행(키 없음)이면 바로 설정 화면으로 안내. 화면 회전 등 재생성 때는 다시 열지 않음
+            if (savedInstanceState == null) openSettingsForApiKey()
+        } else if (prefs.autoStartOnLaunch) {
+            checkPermissionsAndStart()
+        }
+    }
+
+    override fun onDestroy() {
+        // 이 화면이 사라지면 서비스가 직접 종료하도록 처리기를 내려놓는다 (화면 회전 시엔 새 화면이 다시 등록)
+        AppLifecycleMonitor.exitRequestHandler = null
+        try {
+            unregisterReceiver(pipActionReceiver)
+        } catch (_: Exception) {
+        }
+        // super.onDestroy() 에서 지도 화면(NavigationFragment)이 먼저 정리된다
+        super.onDestroy()
+        navigationFragment = null
+        if (isExitingApp) finishTmapSdkAndProcess()
+    }
+
+    private fun registerPipActionReceiver() {
+        val pipActionFilter = IntentFilter().apply {
+            addAction(ACTION_PIP_TOGGLE)
+            addAction(ACTION_PIP_EXIT)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            pipActionReceiver,
+            pipActionFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
+
+    /** PIP 시작/중지 버튼: 송신 중이면 중지, 아니면 시작 */
+    private fun togglePipBridge() {
+        if (BridgeStateStore.uiState.value.isServiceRunning) {
+            stopBridgeFlow()
+            return
+        }
+        if (prefs.tmapApiKey.isEmpty()) {
+            Toast.makeText(this, "앱을 열어 설정에서 Tmap App Key를 먼저 입력해 주세요.", Toast.LENGTH_LONG).show()
+            return
+        }
+        checkPermissionsAndStart()
+    }
+
+    /** 알림의 "앱 종료" (앱이 이미 열려 있을 때는 singleTask 라 여기로 온다) */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ACTION_EXIT_APP) exitApp()
+    }
+
+    /**
+     * 뒤로가기: Android 12 부터는 첫 화면에서 뒤로가기를 눌러도 앱이 닫히지 않고 백그라운드로만 간다.
+     * 그래서 종료할지 백그라운드로 둘지 직접 고르게 한다.
+     */
+    private fun registerBackKeyExitDialog() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (isInPictureInPictureMode) return
+                showExitConfirmDialog()
+            }
+        })
+    }
+
+    private fun showExitConfirmDialog() {
+        val isServiceRunning = BridgeStateStore.uiState.value.isServiceRunning
+        val dialogMessage = if (isServiceRunning) {
+            "앱을 종료하면 OPTECH 송신도 멈춥니다.\n백그라운드 실행을 고르면 송신은 계속됩니다."
+        } else {
+            "앱을 종료할까요?"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("앱 종료")
+            .setMessage(dialogMessage)
+            .setPositiveButton("종료") { _, _ -> exitApp() }
+            .setNeutralButton("백그라운드 실행") { _, _ -> moveTaskToBack(true) }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    /** 하단 "앱 종료" 버튼: 송신 중이면 실수로 누르지 않았는지 한 번 확인한 뒤 완전 종료 */
+    private fun confirmAndExitApp() {
+        if (!BridgeStateStore.uiState.value.isServiceRunning) {
+            exitApp()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("앱 종료")
+            .setMessage("OPTECH 로 송신 중입니다.\n앱을 종료하면 송신도 멈춥니다.")
+            .setPositiveButton("종료") { _, _ -> exitApp() }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    /**
+     * 완전 종료 (하단 앱 종료 버튼 · PIP 종료 버튼 · 뒤로가기 종료 · 알림의 앱 종료 공통)
+     *  1. 송신 서비스 중지 → 2. Tmap 주행 중지와 SDK 종료(지도·GPS 엔진 해제)
+     *  3. 화면과 최근 앱 목록에서 제거 → 4. 잠시 뒤 프로세스까지 종료
+     */
+    private fun exitApp() {
+        if (isExitingApp) return
+        isExitingApp = true
+        BridgeLog.d("[앱] 사용자 종료")
+
+        OptechBridgeService.stop(this)
+        try {
+            navigationFragment?.stopDrive()
+        } catch (_: Throwable) {
+        }
+        // Tmap SDK 해제와 프로세스 종료는 onDestroy 에서 한다.
+        // (화면을 닫기 전에 SDK 를 먼저 해제하면, 닫히는 지도 화면이 해제된 SDK 를 건드려 비정상 종료됨)
+        finishAndRemoveTask()
+    }
+
+    /** 완전 종료 마지막 단계: 지도 화면까지 모두 정리된 뒤 Tmap SDK 를 해제하고 프로세스를 끝낸다. */
+    private fun finishTmapSdkAndProcess() {
+        try {
+            TmapUISDK.finish()
+        } catch (e: Throwable) {
+            BridgeLog.d("[앱] Tmap SDK 종료 실패: ${e.message}")
+        }
+        // 서비스가 정리될 시간을 준 뒤 프로세스를 끝내 SDK 스레드까지 남지 않게 한다
+        Handler(Looper.getMainLooper()).postDelayed({
+            Process.killProcess(Process.myPid())
+        }, PROCESS_KILL_DELAY_MS)
+    }
+
+    private fun buildPipAction(
+        iconResId: Int,
+        title: String,
+        broadcastAction: String,
+        requestCode: Int
+    ): RemoteAction {
+        val actionIntent = Intent(broadcastAction).setPackage(packageName)
+        val actionPendingIntent = PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            actionIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return RemoteAction(
+            Icon.createWithResource(this, iconResId),
+            title,
+            title,
+            actionPendingIntent
+        )
+    }
+
+    private fun buildPipActions(isServiceRunning: Boolean): List<RemoteAction> {
+        val toggleAction = if (isServiceRunning) {
+            buildPipAction(R.drawable.ic_pip_stop, "중지", ACTION_PIP_TOGGLE, REQUEST_CODE_PIP_TOGGLE)
+        } else {
+            buildPipAction(R.drawable.ic_pip_start, "시작", ACTION_PIP_TOGGLE, REQUEST_CODE_PIP_TOGGLE)
+        }
+        val exitAction = buildPipAction(R.drawable.ic_pip_exit, "종료", ACTION_PIP_EXIT, REQUEST_CODE_PIP_EXIT)
+        return listOf(toggleAction, exitAction)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        openingSettings = false
+        updatePipParams()
+    }
+
+    private fun setupButtons() {
+        binding.btnStartStop.setOnClickListener {
+            val state = BridgeStateStore.uiState.value
+            if (state.isServiceRunning) {
+                stopBridgeFlow()
+            } else {
+                if (prefs.tmapApiKey.isEmpty()) {
+                    openSettingsForApiKey()
+                    return@setOnClickListener
+                }
+                checkPermissionsAndStart()
+            }
+        }
+
+        binding.btnEnterPip.setOnClickListener { enterPipMode() }
+
+        binding.btnExitApp.setOnClickListener { confirmAndExitApp() }
+
+        binding.btnSettings.setOnClickListener { openSettings() }
+
+    }
+
+    private fun openSettings() {
+        openingSettings = true
+        settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
+    }
+
+    /** Tmap App Key 는 설정 화면에서만 입력한다. 키가 없으면 안내 후 설정 화면을 연다. */
+    private fun openSettingsForApiKey() {
+        Toast.makeText(this, "설정에서 Tmap App Key를 먼저 입력해 주세요.", Toast.LENGTH_LONG).show()
+        openSettings()
+    }
+
+    private fun checkPermissionsAndStart() {
+        val needed = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            startBridgeFlow()
+        } else {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun startBridgeFlow() {
+        val appKey = prefs.tmapApiKey
+        if (appKey.isEmpty()) {
+            BridgeStateStore.setTmapStatus("API Key를 입력하세요", ready = false)
+            return
+        }
+
+        OptechBridgeService.start(this)
+        updatePipParams()
+
+        if (initializedApiKey == appKey && navigationFragment != null) {
+            BridgeStateStore.setTmapStatus("안전운전 실행 중", ready = true)
+            return
+        }
+        if (isInitializingSdk) return
+
+        isInitializingSdk = true
+        BridgeStateStore.setTmapStatus("Tmap SDK 초기화 중...", ready = false)
+
+        TmapUISDK.initialize(this, "", appKey, "", "", object : TmapUISDK.InitializeListener {
+            override fun onSuccess() {
+                isInitializingSdk = false
+                initializedApiKey = appKey
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    attachAndStartSafeDrive()
+                    applyVoiceMuteSetting()
+                    BridgeStateStore.setTmapStatus("안전운전 준비 완료", ready = true)
+                }
+            }
+
+            override fun onFail(errorCode: Int, errorMsg: String?) {
+                isInitializingSdk = false
+                runOnUiThread {
+                    BridgeStateStore.setTmapStatus("초기화 실패 ($errorCode: ${errorMsg ?: "오류"})", ready = false)
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Tmap SDK 초기화 실패: $errorCode ${errorMsg.orEmpty()}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+
+            override fun savedRouteInfoExists(destinationName: String?) {
+                // 안전운전 전용이므로 무시
+            }
+        })
+    }
+
+    private fun stopBridgeFlow() {
+        OptechBridgeService.stop(this)
+        updatePipParams()
+    }
+
+    private fun attachAndStartSafeDrive() {
+        val existing = supportFragmentManager.findFragmentById(R.id.tmapUILayout) as? NavigationFragment
+        val frag = existing ?: (TmapUISDK.getFragment() as NavigationFragment).also {
+            if (!supportFragmentManager.fragments.contains(it)) {
+                supportFragmentManager.beginTransaction()
+                    .replace(R.id.tmapUILayout, it)
+                    .commitAllowingStateLoss()
+            }
+        }
+        navigationFragment = frag
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                keepTmapRunningInBackground(frag)
+                try {
+                    frag.startSafeDrive()
+                } catch (_: Exception) {
+                }
+            }
+        }, 800L)
+    }
+
+    /**
+     * 앱이 백그라운드/PIP 로 가도 Tmap SDK 가 멈추지 않게 한다. (MapSetting.suspendInBackground = false)
+     * 멈추면 EDC 데이터가 끊겨 OPTECH 로 안전정보가 가지 않는다.
+     * MapSetting() 기본값을 쓰므로 글자 크기·야간모드 등 다른 지도 설정은 SDK 기본값이 된다.
+     */
+    private fun keepTmapRunningInBackground(fragment: NavigationFragment) {
+        try {
+            val backgroundMapSetting = MapSetting().apply { suspendInBackground = false }
+            val isApplied = fragment.setSettings(backgroundMapSetting)
+            BridgeLog.d("[Tmap] 백그라운드 동작 유지 설정 적용=$isApplied")
+        } catch (e: Throwable) {
+            BridgeLog.d("[Tmap] 백그라운드 동작 유지 설정 실패: ${e.message}")
+        }
+    }
+
+    private fun applyVoiceMuteSetting() {
+        try {
+            if (prefs.muteTmapVoice) {
+                TmapUISDK.setVolume(this, 0)
+            }
+        } catch (_: Throwable) {
+        }
+        // 볼륨 0 이어도 SDK 가 안내 때마다 다른 앱 소리를 줄이므로(덕킹) 음소거 중에는 이를 막는다
+        TmapVoiceDuckingGuard.apply(this, prefs.muteTmapVoice)
+    }
+
+    private fun buildPipParams(): PictureInPictureParams {
+        val isServiceRunning = BridgeStateStore.uiState.value.isServiceRunning
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(buildPipActions(isServiceRunning))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val shouldAutoEnter = prefs.autoPipOnLeave && BridgeStateStore.uiState.value.isServiceRunning
+            builder.setAutoEnterEnabled(shouldAutoEnter)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams() {
+        try {
+            setPictureInPictureParams(buildPipParams())
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun enterPipMode() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            Toast.makeText(this, "이 기기는 PIP 모드를 지원하지 않습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            enterPictureInPictureMode(buildPipParams())
+        } catch (e: Exception) {
+            Toast.makeText(this, "PIP 전환 실패: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            !openingSettings &&
+            prefs.autoPipOnLeave &&
+            BridgeStateStore.uiState.value.isServiceRunning &&
+            !isInPictureInPictureMode
+        ) {
+            enterPipMode()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        updatePipModeVisibility(isInPictureInPictureMode)
+    }
+
+    private fun updatePipModeVisibility(inPip: Boolean) {
+        if (inPip) {
+            binding.normalContentContainer.visibility = View.INVISIBLE
+            binding.pipContainer.visibility = View.VISIBLE
+        } else {
+            binding.pipContainer.visibility = View.GONE
+            binding.normalContentContainer.visibility = View.VISIBLE
+        }
+    }
+
+    private fun observeUiState() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                BridgeStateStore.uiState.collect { ui ->
+                    renderState(ui)
+                }
+            }
+        }
+    }
+
+    private fun renderState(ui: BridgeUiState) {
+        val navi = ui.naviState
+
+        // 제어 버튼 상태
+        if (ui.isServiceRunning) {
+            binding.btnStartStop.text = "송신 중지"
+            binding.btnStartStop.setBackgroundColor(ContextCompat.getColor(this, R.color.accent_red))
+        } else {
+            binding.btnStartStop.text = "시작"
+            binding.btnStartStop.setBackgroundColor(ContextCompat.getColor(this, R.color.accent_green))
+        }
+
+        // 연결 상태 배지: 초록 = 수신 확인, 주황 = 기기 발견(수신 미확인), 회색 = 기기 없음
+        val connDotRes = when {
+            ui.optechReceiveConfirmed -> R.drawable.bg_dot_green
+            ui.optechConnected        -> R.drawable.bg_dot_amber
+            else                      -> R.drawable.bg_dot_gray
+        }
+        binding.vConnDot.setBackgroundResource(connDotRes)
+        binding.vPipConnDot.setBackgroundResource(connDotRes)
+
+        val onroadSuffix = if (ui.optechOnroad) " · 주행중" else ""
+        binding.tvOptechStatus.text = when {
+            ui.optechReceiveConfirmed -> "OPTECH 수신 확인됨 (${ui.optechIp})$onroadSuffix"
+            ui.optechConnected -> "OPTECH 발견 · 수신 미확인 (${ui.optechIp}:${ui.optechPort})$onroadSuffix"
+            ui.isServiceRunning && prefs.targetIp.isNotEmpty() -> "수동 IP 송신 중 (${prefs.targetIp}:7706)"
+            ui.isServiceRunning -> "OPTECH 비콘 대기 중 (브로드캐스트 송신 중)"
+            else -> "대기 중 (중지됨)"
+        }
+        binding.tvPacketCount.text = "${ui.sentPacketCount} pkt"
+        binding.tvTmapStatus.text = buildString {
+            append("Tmap: ${ui.tmapStatus}")
+            append(" · 안전운전")
+            if (ui.isServiceRunning && ui.activeNetworkLabel.isNotBlank()) {
+                append("\n송신 네트워크: ${ui.activeNetworkLabel}")
+            }
+            if (!ui.lastSendError.isNullOrBlank()) {
+                append(" | 송신오류: ${ui.lastSendError}")
+            }
+        }
+
+        // 도로/안전정보
+        val limitText = if (navi.roadLimitSpeed > 0) navi.roadLimitSpeed.toString() else "--"
+        binding.tvRoadLimit.text = limitText
+        binding.tvPipRoadLimit.text = limitText
+
+        val roadNameDisplay = navi.roadName.ifBlank { "-" }
+        val drivingConditionSuffix = when {
+            navi.isTunnel         -> " · 터널/지하차도"
+            navi.isGpsLost        -> " · GPS 끊김"
+            navi.isMapMatchFailed -> " · 위치 불안정"
+            else                  -> ""
+        }
+        binding.tvRoadName.text = "도로명: $roadNameDisplay$drivingConditionSuffix"
+
+        if (navi.hasCamera) {
+            val typeLabel = OptechNaviState.sdiTypeLabel(navi.sdiType)
+            val spdText = if (navi.sdiType == 22) "35km" else "${navi.sdiSpeedLimit}km"
+            val distText = formatDist(navi.sdiDist)
+            binding.tvCameraInfo.text = "$typeLabel · $spdText · $distText"
+            binding.tvPipCameraMain.text = "$spdText · $distText"
+        } else {
+            binding.tvCameraInfo.text = "단속/방지턱: 없음"
+            binding.tvPipCameraMain.text = "카메라 없음"
+        }
+
+        binding.tvSectionInfo.text = if (navi.sdiBlockDist > 0) {
+            val blkSpd = if (navi.sdiBlockSpeed > 0) "${navi.sdiBlockSpeed}km/h · " else ""
+            "구간단속: $blkSpd${formatDist(navi.sdiBlockDist)} 남음"
+        } else {
+            "구간단속: 없음"
+        }
+
+        // PIP 상태 텍스트
+        binding.tvPipStatus.text = if (ui.optechReceiveConfirmed) {
+            "OPTECH 수신 확인 (${ui.sentPacketCount})"
+        } else if (ui.optechConnected) {
+            "OPTECH 미확인 (${ui.sentPacketCount})"
+        } else if (ui.isServiceRunning) {
+            "OPTECH 대기 (${ui.sentPacketCount})"
+        } else {
+            "중지됨"
+        }
+        binding.tvPipRoadName.text = navi.roadName.ifBlank {
+            if (ui.isServiceRunning) "Tmap 안전운전 송신 중" else "대기 중"
+        }
+
+        // PIP 시작/중지 아이콘은 서비스 상태가 바뀔 때만 갱신 (패킷마다 갱신하지 않음)
+        if (lastPipServiceRunning != ui.isServiceRunning) {
+            lastPipServiceRunning = ui.isServiceRunning
+            updatePipParams()
+        }
+    }
+
+    private fun formatDist(meters: Int): String {
+        return if (meters >= 1000) {
+            String.format("%.1fkm", meters / 1000.0)
+        } else {
+            "${meters}m"
+        }
+    }
+
+    companion object {
+        /** 알림의 "앱 종료" 버튼이 MainActivity 로 보내는 동작 */
+        const val ACTION_EXIT_APP = "com.optech.safedrivebridge.action.EXIT_APP"
+
+        /** 완전 종료 때 서비스·화면 정리를 기다렸다가 프로세스를 끝낼 시간 */
+        private const val PROCESS_KILL_DELAY_MS = 500L
+
+        private const val ACTION_PIP_TOGGLE = "com.optech.safedrivebridge.action.PIP_TOGGLE"
+        private const val ACTION_PIP_EXIT   = "com.optech.safedrivebridge.action.PIP_EXIT"
+        private const val REQUEST_CODE_PIP_TOGGLE = 2001
+        private const val REQUEST_CODE_PIP_EXIT   = 2002
+    }
+}

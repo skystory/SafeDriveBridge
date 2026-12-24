@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 8~11 시작 화면: 어두운 배경 가운데 로고 (Android 12 이상은 values-v31 테마의 시스템 스플래시) -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/bg_dark" />
+    <item
+        android:width="120dp"
+        android:height="120dp"
+        android:drawable="@drawable/ic_logo"
+        android:gravity="center" />
+</layer-list>

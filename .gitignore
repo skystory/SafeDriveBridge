@@ -1,0 +1,30 @@
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+**/build/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.cxx/
+.externalNativeBuild/
+captures/
+.navigation/
+
+# 로컬 환경 (PC 마다 다름: Android SDK 경로 등)
+local.properties
+
+# 서명 키 (공유 금지)
+*.keystore
+*.jks
+
+# 빌드 산출물 / 압축본
+*.apk
+*.aab
+*.zip
+
+# 로그 / OS
+*.log
+.DS_Store
+Thumbs.db
