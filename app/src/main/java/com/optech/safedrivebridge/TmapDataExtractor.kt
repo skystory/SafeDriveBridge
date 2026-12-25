@@ -38,6 +38,9 @@ class TmapDataExtractor {
     /** 로그용: 마지막으로 기록한 EDC gpsState (-1 = 아직 없음) */
     private var lastLoggedGpsState: Int = -1
 
+    /** 로그용: 방지턱보다 카메라를 앞세우는 중인지 */
+    private var isCameraPrioritized = false
+
     /** 터널·지하차도 표시 (짧은 깜빡임을 막으려고 몇 초 유지) */
     private val roadAreaTagTracker = RoadAreaTagTracker()
     /** 로그용: OPTECH 로 보내는 중인 구역 표시 (없으면 null) */
@@ -191,14 +194,12 @@ class TmapDataExtractor {
         val secondSdiAgeMs = if (sdiPlusObj != null) 0L else now - lastSdiPlusUpdateMs
         val secondSdiTraveledM = traveledDistanceM(secondSdiAgeMs, vehicleSpeedMps)
 
-        var sdiPlusType = -1
-        var sdiPlusSpeedLimit = -1
-        var sdiPlusDist = -1
+        var secondSdiSlot = SdiSlot.EMPTY
 
         lastSdiPlusJsonStr?.let { raw ->
             try {
                 val plusJson = JSONObject(raw)
-                val secondSdiType = mapRearCameraType(plusJson.optInt("nSdiType", -1), decelForRearCam)
+                var secondSdiType = mapRearCameraType(plusJson.optInt("nSdiType", -1), decelForRearCam)
                 val secondSdiSpeedLimit = plusJson.optInt("nSdiSpeedLimit", -1)
                 val rawSecondSdiDist = plusJson.optInt("nSdiDist", -1)
                 val secondSdiDist = if (rawSecondSdiDist > 0 && secondSdiTraveledM > 0) {
@@ -206,29 +207,57 @@ class TmapDataExtractor {
                 } else {
                     rawSecondSdiDist
                 }
+                // 1차와 같은 규칙: 제한속도·거리가 있는 신호·과속 카메라(0)는 고정식(1)으로
+                if (secondSdiType == 0 && secondSdiSpeedLimit > 0 && secondSdiDist > 0) {
+                    secondSdiType = 1
+                }
                 val isPassedAfterCompensation = rawSecondSdiDist > 0 && secondSdiDist <= 0
                 // 거리를 모르는 과속방지턱은 보내지 않는다.
                 val isUnknownDistBump = secondSdiType == SDI_TYPE_SPEED_BUMP && secondSdiDist <= 0
-                if (!isUnknownDistBump && !isPassedAfterCompensation) {
-                    sdiPlusType = secondSdiType
-                    sdiPlusSpeedLimit = secondSdiSpeedLimit
-                    sdiPlusDist = secondSdiDist
+                // 1차와 같은 규칙: "이동식 카메라 무시" 설정이면 2차의 이동식도 보내지 않는다.
+                val isIgnoredMobileCam = ignoreMobileCam && secondSdiType == 7
+                if (!isUnknownDistBump && !isPassedAfterCompensation && !isIgnoredMobileCam) {
+                    // 2차 카메라가 1차로 올라갈 수 있어 구간단속 정보도 1차와 같은 방식으로 읽어 둔다
+                    val secondBlockSection = plusJson.optBoolean("bSdiBlockSection", false)
+                    var secondBlockDist = plusJson.optInt("nSdiBlockDist", -1)
+                    if (secondBlockDist > 0 && secondSdiTraveledM > 0) {
+                        secondBlockDist = (secondBlockDist - secondSdiTraveledM).coerceAtLeast(1)
+                    }
+                    val secondBlockSpeed = plusJson.optInt("nSdiBlockSpeed", -1).takeIf { it > 0 }
+                        ?: if (secondSdiType in SECTION_CAMERA_TYPES) secondSdiSpeedLimit else -1
+                    secondSdiSlot = SdiSlot(
+                        type       = secondSdiType,
+                        speedLimit = secondSdiSpeedLimit,
+                        dist       = secondSdiDist,
+                        blockType  = when {
+                            secondBlockSection -> if (secondSdiType == 3) 3 else 2
+                            secondSdiType == 2 -> 1
+                            else -> -1
+                        },
+                        blockSpeed = secondBlockSpeed,
+                        blockDist  = secondBlockDist
+                    )
                 }
             } catch (_: Exception) {
             }
         }
 
+        // 4. 단속카메라와 과속방지턱이 함께 오면 단속카메라를 1차로 (수신부는 1차만 감속에 씀)
+        val firstSdiSlot = SdiSlot(sdiType, sdiSpeedLimit, sdiDist, sdiBlockType, sdiBlockSpeed, sdiBlockDist)
+        val (primarySdi, secondarySdi) = SdiPriority.prioritizeCameraOverSpeedBump(firstSdiSlot, secondSdiSlot)
+        logCameraPriorityChange(isSwapped = primarySdi !== firstSdiSlot, camera = primarySdi, speedBump = secondarySdi)
+
         return OptechNaviState(
             roadLimitSpeed = confirmedRoadLimit,
-            sdiType = sdiType,
-            sdiDist = sdiDist,
-            sdiSpeedLimit = sdiSpeedLimit,
-            sdiPlusType = sdiPlusType,
-            sdiPlusDist = sdiPlusDist,
-            sdiPlusSpeedLimit = sdiPlusSpeedLimit,
-            sdiBlockType = sdiBlockType,
-            sdiBlockSpeed = sdiBlockSpeed,
-            sdiBlockDist = sdiBlockDist,
+            sdiType = primarySdi.type,
+            sdiDist = primarySdi.dist,
+            sdiSpeedLimit = primarySdi.speedLimit,
+            sdiPlusType = secondarySdi.type,
+            sdiPlusDist = secondarySdi.dist,
+            sdiPlusSpeedLimit = secondarySdi.speedLimit,
+            sdiBlockType = primarySdi.blockType,
+            sdiBlockSpeed = primarySdi.blockSpeed,
+            sdiBlockDist = primarySdi.blockDist,
             tbtTurnType = rgSnapshot.tbtTurnType,
             tbtDist = rgSnapshot.tbtDist,
             roadName = buildRoadNameForOptech(bundle.readString("currentRoadName").ifEmpty { rgSnapshot.roadName }, gpsState, now),
@@ -252,6 +281,7 @@ class TmapDataExtractor {
         lastLoggedGpsState = -1
         roadAreaTagTracker.reset()
         lastSentAreaTag = null
+        isCameraPrioritized = false
     }
 
     /**
@@ -276,6 +306,18 @@ class TmapDataExtractor {
             lastSentAreaTag = areaTag
         }
         return roadNameForOptech
+    }
+
+    /** 방지턱 대신 단속카메라를 1차로 보내기 시작하거나 끝날 때만 기록 */
+    private fun logCameraPriorityChange(isSwapped: Boolean, camera: SdiSlot, speedBump: SdiSlot) {
+        if (isSwapped == isCameraPrioritized) return
+        isCameraPrioritized = isSwapped
+        if (isSwapped) {
+            BridgeLog.d("[안전정보] 단속카메라 우선: 카메라(종류 ${camera.type}, ${camera.speedLimit}km/h, ${camera.dist}m)를 " +
+                "방지턱(${speedBump.dist}m)보다 먼저 보냄")
+        } else {
+            BridgeLog.d("[안전정보] 단속카메라 우선 끝")
+        }
     }
 
     /**
@@ -311,7 +353,9 @@ class TmapDataExtractor {
         }
         val pendingRiseLimit = roadLimitStabilizer.pendingRiseLimit
         if (pendingRiseLimit != lastLoggedPendingRiseLimit) {
-            if (pendingRiseLimit > 0) {
+            if (pendingRiseLimit > 0 && confirmedLimit < 0) {
+                BridgeLog.d("[제한속도] 처음 값 확인 중: 후보=$pendingRiseLimit (확인 전까지 표시·전송 안 함)")
+            } else if (pendingRiseLimit > 0) {
                 BridgeLog.d("[제한속도] 큰 상승 보류 시작: 현재=$confirmedLimit 후보=$pendingRiseLimit (옆 도로·고가 오매칭 방지)")
             }
             lastLoggedPendingRiseLimit = pendingRiseLimit
