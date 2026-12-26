@@ -168,8 +168,12 @@ Write-Step "버전"
 $appVersion = Get-AppVersion
 if ($Version) {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { Stop-Deploy "버전은 1.0.1 같은 형식이어야 합니다: '$Version'" }
-    if ($Version -eq $appVersion.Name) {
-        Write-Note "이미 $Version 입니다 (그대로 진행)"
+    $currentVersionParts = $appVersion.Name.Split(".") | ForEach-Object { [int]$_ }
+    $nextPatchVersion = "{0}.{1}.{2}" -f $currentVersionParts[0], $currentVersionParts[1], ($currentVersionParts[2] + 1)
+    if ([version]$Version -le [version]$appVersion.Name) {
+        # 같은 버전으로 다시 배포하면 폰에서 어느 APK 인지 구분할 수 없고 덮어쓰기 설치도 안 되므로 막는다
+        Stop-Deploy ("현재 버전이 이미 $($appVersion.Name) 입니다. 더 높은 버전을 주세요 (예: -Version $nextPatchVersion)`n" +
+                     "  버전을 바꾸지 않고 배포만 하려면 -Version 없이 실행하세요")
     } else {
         $newVersionCode = $appVersion.Code + 1
         Set-AppVersion $Version $newVersionCode
