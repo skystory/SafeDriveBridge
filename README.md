@@ -39,6 +39,8 @@ app/src/main/java/com/optech/safedrivebridge/
 ├─ BridgeStateStore.kt        화면 공유 상태(StateFlow)
 ├─ BridgePrefs.kt             설정 저장
 ├─ BridgeLog.kt               로그 (logcat + 파일)
+├─ AppUpdateChecker.kt        GitHub 최신 릴리스 확인, 버전 비교
+├─ AppUpdateManager.kt        새 버전 안내 → APK 다운로드 → 설치 화면
 └─ SystemBarInsets.kt         상태바/내비게이션바 여백
 ```
 
@@ -58,11 +60,30 @@ $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 - Tmap SDK 는 `https://devrepo.tmapadmin.com/repository/tmap-sdk-release/` 에서 받습니다.
 - `debug.keystore` 는 저장소에 없습니다. 루트에 두면 그 키로, 없으면 안드로이드 기본 debug 키로 서명됩니다.
 
+## Tmap App Key 발급 방법
+이 앱은 Tmap 지도·안전운전 정보를 쓰기 위해 **SK open API 의 TMAP App Key** 가 필요합니다. (개인 사용은 무료 요금제로 충분)
+
+1. [SK open API](https://openapi.sk.com/) 에 접속해 **회원가입 / 로그인**
+2. 오른쪽 위 **대시보드** → **프로젝트 생성** (이름 예: `SafeDrive`)
+3. 상단 상품 메뉴에서 **TMAP** 선택 → 사용할 API 를 고르고 **무료 요금제로 신청(구매)**
+   - 최소: 지도·내비게이션(UI SDK) 관련 상품, **장소(POI) 검색** (설정의 "연동 테스트" 가 장소검색 API 로 확인함)
+   - 신청할 때 위에서 만든 프로젝트를 선택
+4. 대시보드 → 만든 프로젝트 → 왼쪽 메뉴 **Key** 에서 **App Key** 복사
+5. 앱 **설정 → Tmap API App Key** 에 붙여넣기 → **연동 테스트** → "정상" 확인 → **저장**
+
+> - App Key 칸이 비어 있으면 설정 화면에 **"App Key 가 없나요? SK open API 에서 발급받기 ›"** 링크가 보이고, 누르면 브라우저로 열립니다.
+> - SK open API 화면 구성·메뉴 이름은 바뀔 수 있습니다. 막히면 사이트의 FAQ 나 1:1 문의를 이용하세요.
+> - 무료 요금제는 하루 호출 수 제한이 있습니다. 한도를 넘으면 지도·안전운전 정보가 오지 않을 수 있습니다.
+
 ## 사용 방법
-1. 설정에서 **Tmap App Key** 입력 → "연동 테스트" → 저장
-   (SK open API 에서 TMAP 상품과 장소검색이 신청된 키 필요)
+1. 설정에서 **Tmap App Key** 입력 → "연동 테스트" → 저장 (발급은 위 [Tmap App Key 발급 방법](#tmap-app-key-발급-방법) 참고)
 2. OPTECH 기기를 폰 핫스팟 또는 같은 Wi-Fi 에 연결
 3. "시작" → 연결 점이 🟢 "수신 확인됨" 이면 정상
+
+## 업데이트
+- 앱을 켜면 GitHub 최신 릴리스를 확인해, 더 높은 버전이 있으면 **새 버전 안내 → 다운로드 → 설치** 순서로 안내합니다.
+- 설정 화면 오른쪽 아래 버전(예: `v1.0.4`)을 누르면 직접 확인할 수 있습니다.
+- 처음 한 번은 이 앱의 "출처를 알 수 없는 앱 설치" 허용이 필요합니다.
 
 ## 로그
 설정 → "로그 기록 사용" 을 켜면 기록됩니다.

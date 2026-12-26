@@ -7,6 +7,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -86,16 +90,19 @@ class AppUpdateManager(
     }
 
     private fun showUpdateDialog(latestRelease: LatestRelease, currentVersionName: String) {
-        val releaseNotesPreview = latestRelease.releaseNotes
+        val changeNotes = AppUpdateChecker.extractChangeNotes(latestRelease.releaseNotes)
+        val changeNotesPreview = changeNotes
             .take(RELEASE_NOTES_PREVIEW_LENGTH)
-            .let { if (latestRelease.releaseNotes.length > RELEASE_NOTES_PREVIEW_LENGTH) "$it…" else it }
-        val dialogMessage = buildString {
-            append("현재 v$currentVersionName → 새 버전 v${latestRelease.versionName}\n")
-            append("APK 크기: ${formatMegabytes(latestRelease.apkSizeBytes)} (Wi-Fi 연결 권장)")
-            if (releaseNotesPreview.isNotEmpty()) append("\n\n$releaseNotesPreview")
+            .let { if (changeNotes.length > RELEASE_NOTES_PREVIEW_LENGTH) "$it…" else it }
+        // 제목을 따로 두면 제목과 본문 사이가 크게 벌어져서, 제목을 본문 첫 줄(굵게)로 넣는다
+        val dialogMessage = SpannableStringBuilder().apply {
+            append(UPDATE_DIALOG_TITLE)
+            setSpan(StyleSpan(android.graphics.Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(RelativeSizeSpan(UPDATE_DIALOG_TITLE_SCALE), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append("\n현재 v$currentVersionName → 새 버전 v${latestRelease.versionName}")
+            if (changeNotesPreview.isNotEmpty()) append("\n\n변경 내용\n$changeNotesPreview")
         }
         AlertDialog.Builder(activity)
-            .setTitle("새 버전이 있습니다")
             .setMessage(dialogMessage)
             .setPositiveButton("다운로드") { _, _ -> startApkDownload(latestRelease) }
             .setNegativeButton("나중에", null)
@@ -234,5 +241,7 @@ class AppUpdateManager(
         private const val LAUNCH_CHECK_DELAY_MS = 2_000L
         private const val DOWNLOAD_POLL_INTERVAL_MS = 500L
         private const val RELEASE_NOTES_PREVIEW_LENGTH = 600
+        private const val UPDATE_DIALOG_TITLE = "새 버전이 있습니다"
+        private const val UPDATE_DIALOG_TITLE_SCALE = 1.2f
     }
 }

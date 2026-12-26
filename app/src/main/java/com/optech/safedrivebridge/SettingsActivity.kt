@@ -1,6 +1,8 @@
 package com.optech.safedrivebridge
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -65,7 +67,7 @@ class SettingsActivity : AppCompatActivity() {
 
         // 버전 표시를 누르면 업데이트를 직접 확인한다
         appUpdateManager = AppUpdateManager(this, prefs)
-        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · 업데이트 확인"
+        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
         binding.tvAppVersion.setOnClickListener { appUpdateManager.checkManually() }
 
         binding.btnBack.setOnClickListener { finish() }
@@ -133,9 +135,28 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
+        // App Key 발급 링크: 키가 비어 있을 때만 보이고, 누르면 브라우저로 SK open API 를 연다
+        binding.tvTmapKeyIssueLink.setOnClickListener { openTmapKeyIssuePage() }
+        updateTmapKeyIssueLinkVisibility()
+
         // 키를 고치면 이전 테스트 결과는 의미가 없으므로 숨긴다
         binding.etSettingsApiKey.doAfterTextChanged {
             binding.tvApiKeyStatus.visibility = View.GONE
+            updateTmapKeyIssueLinkVisibility()
+        }
+    }
+
+    private fun updateTmapKeyIssueLinkVisibility() {
+        val isApiKeyEmpty = binding.etSettingsApiKey.text.isNullOrBlank()
+        binding.tvTmapKeyIssueLink.visibility = if (isApiKeyEmpty) View.VISIBLE else View.GONE
+    }
+
+    private fun openTmapKeyIssuePage() {
+        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(TMAP_KEY_ISSUE_URL))
+        try {
+            startActivity(browserIntent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "브라우저를 열 수 없습니다: $TMAP_KEY_ISSUE_URL", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -216,5 +237,10 @@ class SettingsActivity : AppCompatActivity() {
     private fun formatLogSize(logBytes: Long): String = when {
         logBytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", logBytes / (1024.0 * 1024.0))
         else                    -> "${(logBytes + 1023) / 1024} KB"
+    }
+
+    companion object {
+        /** Tmap App Key 를 발급받는 곳 (SK open API: 회원가입 → 프로젝트 생성 → TMAP 상품 신청 → Key 확인) */
+        private const val TMAP_KEY_ISSUE_URL = "https://openapi.sk.com/"
     }
 }

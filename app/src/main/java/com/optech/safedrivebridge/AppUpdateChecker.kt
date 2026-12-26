@@ -75,6 +75,25 @@ object AppUpdateChecker {
         return null
     }
 
+    /** 배포 스크립트가 릴리스 설명에 넣는 변경 내용 제목 */
+    private const val CHANGE_NOTES_HEADER = "변경 내용"
+
+    /**
+     * 릴리스 설명에서 "## 변경 내용" 아래 목록만 꺼낸다. (앱 이름·소개 문구는 빼고, 마크다운 # 기호도 뗀다)
+     * 변경 내용 제목이 없는 릴리스는 설명 전체를 쓴다.
+     */
+    fun extractChangeNotes(releaseNotes: String): String {
+        val noteLines = releaseNotes.replace("\r\n", "\n").lines()
+        val changeHeaderIndex = noteLines.indexOfFirst { noteLine ->
+            noteLine.trim().trimStart('#').trim() == CHANGE_NOTES_HEADER
+        }
+        val changeLines = if (changeHeaderIndex >= 0) noteLines.drop(changeHeaderIndex + 1) else noteLines
+        return changeLines
+            .map { changeLine -> changeLine.trim().trimStart('#').trim() }
+            .filter { changeLine -> changeLine.isNotEmpty() }
+            .joinToString("\n")
+    }
+
     /** "v1.0.2" → "1.0.2" */
     fun normalizeVersion(versionText: String): String =
         versionText.trim().removePrefix("v").removePrefix("V")

@@ -84,6 +84,19 @@
                     android:textSize="13sp" />
             </LinearLayout>
 
+            <!-- App Key 가 비어 있을 때만: 발급 페이지(SK open API) 링크 -->
+            <TextView
+                android:id="@+id/tvTmapKeyIssueLink"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="?attr/selectableItemBackground"
+                android:paddingVertical="4dp"
+                android:text="App Key 가 없나요? SK open API 에서 발급받기 ›"
+                android:textColor="@color/accent_blue"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
             <!-- 연동 테스트 결과 (테스트 전에는 숨김) -->
             <TextView
                 android:id="@+id/tvApiKeyStatus"
