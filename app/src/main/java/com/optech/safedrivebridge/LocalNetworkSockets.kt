@@ -295,7 +295,8 @@ class LocalNetworkSockets(context: Context) {
     }
 
     companion object {
-        private val EXCLUDED_INTERFACE_KEYWORDS = listOf("rmnet", "ccmni", "wwan", "tun", "ppp", "clat", "dummy")
+        /** 송신에 쓰지 않는 인터페이스 (모바일 데이터·VPN·블루투스 테더링 bt-pan 등. OPTECH 는 Wi-Fi 로만 붙는다) */
+        private val EXCLUDED_INTERFACE_KEYWORDS = listOf("rmnet", "ccmni", "wwan", "tun", "ppp", "clat", "dummy", "bt-pan")
 
         /** IPv4 두 주소가 prefixLength 기준 같은 대역인지 */
         fun isSameSubnet(firstAddress: ByteArray, secondAddress: ByteArray, prefixLength: Int): Boolean {

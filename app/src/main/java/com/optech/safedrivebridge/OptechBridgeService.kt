@@ -129,13 +129,21 @@ class OptechBridgeService : Service() {
             return START_NOT_STICKY
         }
 
+        // 종료 직후(3초 안) 다시 시작 요청이 오면 무시하고 서비스를 끝낸다
+        if (!isRunning.get() && prefs.isRightAfterExit()) {
+            BridgeLog.d("[서비스] 종료 직후 시작 요청이라 무시합니다")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         if (isRunning.compareAndSet(false, true)) {
             serviceStartedMs = System.currentTimeMillis()
             isAutoExitRequested = false
             BridgeStateStore.setServiceRunning(true)
             BridgeStateStore.resetSessionCounters()
             BridgeLog.d(
-                "[서비스] 송신 시작 (네트워크=${prefs.networkMode.label}, " +
+                "[서비스] 송신 시작 (앱=v${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE}), " +
+                    "네트워크=${prefs.networkMode.label}, " +
                     "수동IP=${prefs.targetIp.ifEmpty { "없음" }}, 후면카메라감속=${prefs.decelForRearCam})"
             )
             latestNaviState = null
@@ -543,6 +551,7 @@ class OptechBridgeService : Service() {
 
     /** 화면이 살아 있으면 화면의 완전 종료(Tmap SDK 정리 포함)를 쓰고, 없으면 서비스가 직접 정리한다. */
     private fun requestAppExit(exitReason: String) {
+        prefs.lastExitRequestedMs = System.currentTimeMillis()
         Handler(Looper.getMainLooper()).post {
             val exitRequestHandler = AppLifecycleMonitor.exitRequestHandler
             if (exitRequestHandler != null) {
@@ -690,7 +699,8 @@ class OptechBridgeService : Service() {
         private const val RECEIVE_CONFIRM_TIMEOUT_MS = 3_500L
         private const val EDC_STATS_WINDOW_MS = 10_000L
         private const val UNICAST_ADDRESS_REFRESH_MS = 5_000L
-        private val EXCLUDED_INTERFACE_KEYWORDS = listOf("rmnet", "ccmni", "wwan", "tun", "ppp", "clat")
+        /** 송신에 쓰지 않는 인터페이스 (모바일 데이터·VPN·블루투스 테더링 등) */
+        private val EXCLUDED_INTERFACE_KEYWORDS = listOf("rmnet", "ccmni", "wwan", "tun", "ppp", "clat", "dummy", "bt-pan")
         const val ACTION_STOP = "com.optech.safedrivebridge.action.STOP"
 
         fun start(context: Context) {

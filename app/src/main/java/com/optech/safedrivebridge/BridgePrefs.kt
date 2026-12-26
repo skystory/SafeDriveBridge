@@ -50,6 +50,23 @@ class BridgePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_EXIT_DISCONNECTED, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_EXIT_DISCONNECTED, value).apply()
 
+    /**
+     * 마지막으로 앱 종료를 요청한 시각.
+     * 종료 직후 시스템이 화면·송신을 다시 띄우는 경우를 막는 데 쓴다.
+     * (종료 0.5초 뒤 프로세스를 끝내므로 비동기 apply 가 아니라 commit 으로 바로 저장)
+     */
+    var lastExitRequestedMs: Long
+        get() = prefs.getLong(KEY_LAST_EXIT_REQUESTED_MS, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_EXIT_REQUESTED_MS, value).commit()
+        }
+
+    /** 종료 요청 후 아직 RELAUNCH_BLOCK_AFTER_EXIT_MS 가 지나지 않았는지 */
+    fun isRightAfterExit(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val elapsedSinceExitMs = nowMs - lastExitRequestedMs
+        return elapsedSinceExitMs in 0 until RELAUNCH_BLOCK_AFTER_EXIT_MS
+    }
+
     var autoStartOnLaunch: Boolean
         get() = prefs.getBoolean(KEY_AUTO_START, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_START, value).apply()
@@ -66,5 +83,9 @@ class BridgePrefs(context: Context) {
         private const val KEY_AUTO_START = "auto_start_on_launch"
         private const val KEY_LOG_ENABLED = "log_enabled"
         private const val KEY_AUTO_EXIT_DISCONNECTED = "auto_exit_when_disconnected"
+        private const val KEY_LAST_EXIT_REQUESTED_MS = "last_exit_requested_ms"
+
+        /** 종료 후 이 시간 안에 다시 열리면 시스템이 띄운 것으로 보고 바로 닫는다 */
+        const val RELAUNCH_BLOCK_AFTER_EXIT_MS = 3_000L
     }
 }

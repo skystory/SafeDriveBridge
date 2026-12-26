@@ -95,9 +95,19 @@ class MainActivity : AppCompatActivity() {
         SystemBarInsets.applyPadding(binding.normalContentContainer)
         prefs = BridgePrefs(this)
         BridgeLog.init(this)
+
+        // 종료 직후(3초 안) 시스템이 화면을 다시 띄운 경우: 아무것도 시작하지 않고 바로 닫는다
+        if (prefs.isRightAfterExit()) {
+            val elapsedSinceExitMs = System.currentTimeMillis() - prefs.lastExitRequestedMs
+            BridgeLog.d("[앱] 종료 직후(${elapsedSinceExitMs}ms) 다시 열려 바로 닫습니다")
+            isExitingApp = true
+            finishAndRemoveTask()
+            return
+        }
+
         // 백그라운드 여부 추적 + 서비스의 자동 종료 요청을 이 화면이 받아 완전 종료한다
         AppLifecycleMonitor.register(application)
-        AppLifecycleMonitor.exitRequestHandler = { exitApp() }
+        AppLifecycleMonitor.exitRequestHandler = { _ -> exitApp(EXIT_LOG_AUTO) }
 
         // 알림의 "앱 종료"로 앱이 새로 열린 경우: 화면을 준비하지 않고 바로 종료
         if (intent?.action == ACTION_EXIT_APP) {
@@ -212,10 +222,11 @@ class MainActivity : AppCompatActivity() {
      *  1. 송신 서비스 중지 → 2. Tmap 주행 중지와 SDK 종료(지도·GPS 엔진 해제)
      *  3. 화면과 최근 앱 목록에서 제거 → 4. 잠시 뒤 프로세스까지 종료
      */
-    private fun exitApp() {
+    private fun exitApp(exitLogMessage: String = EXIT_LOG_USER) {
         if (isExitingApp) return
         isExitingApp = true
-        BridgeLog.d("[앱] 사용자 종료")
+        BridgeLog.d(exitLogMessage)
+        prefs.lastExitRequestedMs = System.currentTimeMillis()
 
         OptechBridgeService.stop(this)
         try {
@@ -608,6 +619,8 @@ class MainActivity : AppCompatActivity() {
 
         /** 완전 종료 때 서비스·화면 정리를 기다렸다가 프로세스를 끝낼 시간 */
         private const val PROCESS_KILL_DELAY_MS = 500L
+        private const val EXIT_LOG_USER = "[앱] 사용자 종료"
+        private const val EXIT_LOG_AUTO = "[앱] 자동 종료 (화면·Tmap 정리)"
 
         private const val ACTION_PIP_TOGGLE = "com.optech.safedrivebridge.action.PIP_TOGGLE"
         private const val ACTION_PIP_EXIT   = "com.optech.safedrivebridge.action.PIP_EXIT"

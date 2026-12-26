@@ -306,7 +306,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:layout_marginBottom="16dp"
+                android:layout_marginBottom="4dp"
                 android:orientation="horizontal">
 
                 <Button
@@ -329,6 +329,17 @@
                     android:textColor="@color/accent_red"
                     android:textSize="13sp" />
             </LinearLayout>
+
+            <!-- 앱 버전: 맨 아래 오른쪽 구석에 작게 -->
+            <TextView
+                android:id="@+id/tvAppVersion"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:gravity="end"
+                android:text="v1.0.0"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
 
         </LinearLayout>
     </ScrollView>

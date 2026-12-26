@@ -56,6 +56,8 @@ class SettingsActivity : AppCompatActivity() {
         binding.swAutoStart.isChecked = prefs.autoStartOnLaunch
         binding.swAutoExitDisconnected.isChecked = prefs.autoExitWhenDisconnected
 
+        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+
         binding.btnBack.setOnClickListener { finish() }
 
         binding.btnSaveSettings.setOnClickListener {
