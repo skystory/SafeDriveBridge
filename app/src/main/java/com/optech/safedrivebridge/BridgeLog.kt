@@ -36,9 +36,19 @@ object BridgeLog {
     const val RETENTION_DAYS = 7
 
     private const val MAX_DAILY_LOG_FILE_BYTES = 10L * 1024 * 1024
+    /** 상세 로그를 켰을 때 하루 최대 용량 (1초마다 기록해 1시간에 약 2MB) */
+    private const val MAX_DAILY_VERBOSE_LOG_FILE_BYTES = 30L * 1024 * 1024
     private const val FLUSH_WAIT_SECONDS = 3L
 
     @Volatile private var isEnabled: Boolean = false
+    @Volatile private var isVerboseEnabled: Boolean = false
+
+    /** 상세 로그를 남길지 (로그 기록 + 상세 로그 둘 다 켜져 있을 때). 상세 로그 문자열을 만들기 전에 확인한다 */
+    val isVerbose: Boolean
+        get() = isEnabled && isVerboseEnabled
+
+    private val maxDailyLogFileBytes: Long
+        get() = if (isVerboseEnabled) MAX_DAILY_VERBOSE_LOG_FILE_BYTES else MAX_DAILY_LOG_FILE_BYTES
     @Volatile private var isCrashLoggerInstalled = false
     @Volatile private var logDirectory: File? = null
 
@@ -61,7 +71,9 @@ object BridgeLog {
     fun init(context: Context) {
         val targetDirectory = File(context.applicationContext.filesDir, LOG_DIRECTORY_NAME).apply { mkdirs() }
         logDirectory = targetDirectory
-        isEnabled = BridgePrefs(context).logEnabled
+        val bridgePrefs = BridgePrefs(context)
+        isEnabled = bridgePrefs.logEnabled
+        isVerboseEnabled = bridgePrefs.verboseLogEnabled
         runOnWriteThread { pruneOldLogFiles(targetDirectory, System.currentTimeMillis()) }
         installCrashLogger()
     }
@@ -105,6 +117,18 @@ object BridgeLog {
             d("[로그] 기록 중지")
             isEnabled = false
         }
+    }
+
+    fun setVerboseEnabled(enabled: Boolean) {
+        if (enabled == isVerboseEnabled) return
+        isVerboseEnabled = enabled
+        d(if (enabled) "[로그] 상세 로그 시작" else "[로그] 상세 로그 중지")
+    }
+
+    /** 상세 로그: "상세 로그"를 켰을 때만 남긴다 */
+    fun v(message: String) {
+        if (!isVerbose) return
+        d(message)
     }
 
     fun d(message: String) {
@@ -211,11 +235,11 @@ object BridgeLog {
             if (dayKey == sizeLimitReachedDayKey) return
 
             val dailyLogFile = dailyLogFile(targetDirectory, loggedAtMs)
-            val isSizeLimitReached = dailyLogFile.length() > MAX_DAILY_LOG_FILE_BYTES
+            val isSizeLimitReached = dailyLogFile.length() > maxDailyLogFileBytes
             FileWriter(dailyLogFile, true).use { logWriter ->
                 logWriter.append(logTimestampFormat.format(Date(loggedAtMs))).append(' ')
                 if (isSizeLimitReached) {
-                    logWriter.append("[로그] 오늘 로그가 ${MAX_DAILY_LOG_FILE_BYTES / 1024 / 1024}MB 를 넘어 내일까지 기록을 멈춥니다")
+                    logWriter.append("[로그] 오늘 로그가 ${maxDailyLogFileBytes / 1024 / 1024}MB 를 넘어 내일까지 기록을 멈춥니다")
                 } else {
                     logWriter.append(message)
                 }

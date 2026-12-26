@@ -45,6 +45,11 @@ class BridgePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_LOG_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_LOG_ENABLED, value).apply()
 
+    /** 상세 로그 (1초마다 Tmap 원본 값과 OPTECH 로 보낸 값 기록). 로그 기록이 켜져 있을 때만 의미 있음 */
+    var verboseLogEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VERBOSE_LOG_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_VERBOSE_LOG_ENABLED, value).apply()
+
     /** OPTECH 와 통신이 없으면 앱 자동 종료 (시작 후 5분 동안 연결 없음 / 백그라운드에서 5분 이상 끊김) */
     var autoExitWhenDisconnected: Boolean
         get() = prefs.getBoolean(KEY_AUTO_EXIT_DISCONNECTED, true)
@@ -87,6 +92,7 @@ class BridgePrefs(context: Context) {
         private const val KEY_AUTO_PIP = "auto_pip_on_leave"
         private const val KEY_AUTO_START = "auto_start_on_launch"
         private const val KEY_LOG_ENABLED = "log_enabled"
+        private const val KEY_VERBOSE_LOG_ENABLED = "verbose_log_enabled"
         private const val KEY_AUTO_EXIT_DISCONNECTED = "auto_exit_when_disconnected"
         private const val KEY_LAST_EXIT_REQUESTED_MS = "last_exit_requested_ms"
         private const val KEY_SKIPPED_UPDATE_VERSION = "skipped_update_version"

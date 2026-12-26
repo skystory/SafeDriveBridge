@@ -169,9 +169,23 @@ class SettingsActivity : AppCompatActivity() {
     private fun setupLogSection() {
         binding.swLogEnabled.isChecked = prefs.logEnabled
         // 로그 기록 여부는 저장 버튼 없이 바로 적용
+        binding.swVerboseLog.isChecked = prefs.verboseLogEnabled
+        binding.swVerboseLog.isEnabled = prefs.logEnabled
+        binding.swVerboseLog.setOnCheckedChangeListener { _, isVerboseLogEnabled ->
+            prefs.verboseLogEnabled = isVerboseLogEnabled
+            BridgeLog.setVerboseEnabled(isVerboseLogEnabled)
+            Toast.makeText(
+                this,
+                if (isVerboseLogEnabled) "상세 로그를 남깁니다. 확인이 끝나면 꺼 주세요." else "상세 로그를 끕니다.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
         binding.swLogEnabled.setOnCheckedChangeListener { _, isLogEnabled ->
             prefs.logEnabled = isLogEnabled
             BridgeLog.setEnabled(isLogEnabled)
+            // 상세 로그는 로그 기록이 켜져 있을 때만 켤 수 있다
+            binding.swVerboseLog.isEnabled = isLogEnabled
             Toast.makeText(
                 this,
                 if (isLogEnabled) "로그 기록을 시작합니다." else "로그 기록을 중지합니다.",

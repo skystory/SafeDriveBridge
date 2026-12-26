@@ -41,6 +41,15 @@ class TmapDataExtractor {
     /** 로그용: 방지턱보다 카메라를 앞세우는 중인지 */
     private var isCameraPrioritized = false
 
+    /** [카메라] 로그: 마지막으로 기록한 1차 안전정보(OPTECH 로 보낸 값). 종류 -1 = 카메라 없음 */
+    private var loggedCameraType: Int = -1
+    private var loggedCameraSpeedLimit: Int = -1
+    private var lastSentCameraDist: Int = -1
+
+    /** [상세] 안전정보 원본 JSON 은 바뀔 때만 기록하려고 마지막 기록 값을 둔다 */
+    private var lastVerboseFirstSdiJson: String? = null
+    private var lastVerboseSecondSdiJson: String? = null
+
     /** 터널·지하차도 표시 (짧은 깜빡임을 막으려고 몇 초 유지) */
     private val roadAreaTagTracker = RoadAreaTagTracker()
     /** 로그용: OPTECH 로 보내는 중인 구역 표시 (없으면 null) */
@@ -124,6 +133,9 @@ class TmapDataExtractor {
         var sdiBlockType = -1
         var sdiBlockSpeed = -1
         var sdiBlockDist = -1
+        // 로그용: 바꾸기 전 Tmap 원본 종류, 보내지 않기로 한 이유
+        var tmapOriginalSdiType = -1
+        var firstSdiDropReason: String? = null
 
         lastSdiJsonStr?.let { raw ->
             try {
@@ -132,6 +144,7 @@ class TmapDataExtractor {
                 var rawSpeed = sdiJson.optInt("nSdiSpeedLimit", -1)
                 var rawDist = sdiJson.optInt("nSdiDist", -1)
                 val bSection = sdiJson.optBoolean("bSdiBlockSection", false)
+                tmapOriginalSdiType = rawType
 
                 rawType = mapRearCameraType(rawType, decelForRearCam)
                 if (rawType == 0 && rawSpeed > 0 && rawDist > 0) {
@@ -143,6 +156,7 @@ class TmapDataExtractor {
                         rawDist -= firstSdiTraveledM
                         // 보정 결과 이미 지나쳤으면 보내지 않는다.
                         if (rawDist <= 0) {
+                            firstSdiDropReason = "Tmap 새 정보 없이 거리 보정하다 지나감(${firstSdiAgeMs}ms 재사용)"
                             rawType = -1
                             rawSpeed = -1
                             rawDist = -1
@@ -153,11 +167,13 @@ class TmapDataExtractor {
 
                 // 거리를 모르는 과속방지턱은 보내지 않는다. (수신부는 받은 거리 그대로 35km/h 감속을 건다)
                 if (rawType == SDI_TYPE_SPEED_BUMP && rawDist <= 0) {
+                    firstSdiDropReason = "거리를 모르는 과속방지턱이라 안 보냄"
                     rawType = -1
                     rawSpeed = -1
                     rawDist = -1
                 }
                 if (ignoreMobileCam && rawType == 7) {
+                    firstSdiDropReason = "이동식 카메라 제외 설정"
                     rawType = -1
                     rawSpeed = -1
                     rawDist = -1
@@ -246,6 +262,31 @@ class TmapDataExtractor {
         val firstSdiSlot = SdiSlot(sdiType, sdiSpeedLimit, sdiDist, sdiBlockType, sdiBlockSpeed, sdiBlockDist)
         val (primarySdi, secondarySdi) = SdiPriority.prioritizeCameraOverSpeedBump(firstSdiSlot, secondSdiSlot)
         logCameraPriorityChange(isSwapped = primarySdi !== firstSdiSlot, camera = primarySdi, speedBump = secondarySdi)
+        if (BridgeLog.isVerbose) {
+            logVerboseTmapInput(
+                tmapSpeedKph       = tmapSpeedKph,
+                gpsState           = gpsState,
+                engineRoadLimit    = rgSnapshot.roadLimitSpeed,
+                bundleLimit        = bundleLimit,
+                candidateLimit     = candidateLimit,
+                confirmedRoadLimit = confirmedRoadLimit,
+                isFreshFirstSdi    = sdiObj != null,
+                firstSdiAgeMs      = firstSdiAgeMs,
+                isFreshSecondSdi   = sdiPlusObj != null,
+                secondSdiAgeMs     = secondSdiAgeMs,
+                primarySdi         = primarySdi,
+                secondarySdi       = secondarySdi,
+                tbtTurnType        = rgSnapshot.tbtTurnType,
+                tbtDist            = rgSnapshot.tbtDist
+            )
+        }
+        logCameraChange(
+            sentSdi             = primarySdi,
+            isFromSecondSlot    = primarySdi !== firstSdiSlot,
+            tmapOriginalSdiType = tmapOriginalSdiType,
+            dropReason          = firstSdiDropReason,
+            tmapSpeedKph        = tmapSpeedKph
+        )
 
         return OptechNaviState(
             roadLimitSpeed = confirmedRoadLimit,
@@ -282,6 +323,11 @@ class TmapDataExtractor {
         roadAreaTagTracker.reset()
         lastSentAreaTag = null
         isCameraPrioritized = false
+        loggedCameraType = -1
+        loggedCameraSpeedLimit = -1
+        lastSentCameraDist = -1
+        lastVerboseFirstSdiJson = null
+        lastVerboseSecondSdiJson = null
     }
 
     /**
@@ -306,6 +352,131 @@ class TmapDataExtractor {
             lastSentAreaTag = areaTag
         }
         return roadNameForOptech
+    }
+
+    /**
+     * [상세] Tmap 이벤트마다(약 1초) 원본 값과 계산 결과를 한 줄로 남긴다. ("상세 로그"를 켰을 때만)
+     *  - 안전정보 원본 JSON 은 내용이 바뀔 때만 따로 남긴다.
+     *  - 1차/2차 표기: 종류/제한속도/거리, (새) = 이번 이벤트에 Tmap 이 보냄, (Nms) = 이전 값 재사용
+     */
+    private fun logVerboseTmapInput(
+        tmapSpeedKph: Int?,
+        gpsState: Int?,
+        engineRoadLimit: Int,
+        bundleLimit: Int,
+        candidateLimit: Int,
+        confirmedRoadLimit: Int,
+        isFreshFirstSdi: Boolean,
+        firstSdiAgeMs: Long,
+        isFreshSecondSdi: Boolean,
+        secondSdiAgeMs: Long,
+        primarySdi: SdiSlot,
+        secondarySdi: SdiSlot,
+        tbtTurnType: Int,
+        tbtDist: Int
+    ) {
+        if (lastSdiJsonStr != lastVerboseFirstSdiJson) {
+            lastVerboseFirstSdiJson = lastSdiJsonStr
+            BridgeLog.v("[상세][Tmap] 1차 원본 JSON: ${lastSdiJsonStr?.take(CAMERA_RAW_LOG_MAX_LENGTH) ?: "없음"}")
+        }
+        if (lastSdiPlusJsonStr != lastVerboseSecondSdiJson) {
+            lastVerboseSecondSdiJson = lastSdiPlusJsonStr
+            BridgeLog.v("[상세][Tmap] 2차 원본 JSON: ${lastSdiPlusJsonStr?.take(CAMERA_RAW_LOG_MAX_LENGTH) ?: "없음"}")
+        }
+        val firstRawText = describeRawSdi(lastSdiJsonStr, isFreshFirstSdi, firstSdiAgeMs)
+        val secondRawText = describeRawSdi(lastSdiPlusJsonStr, isFreshSecondSdi, secondSdiAgeMs)
+        val sectionText = if (primarySdi.blockDist > 0) {
+            "구간 ${primarySdi.blockType}/${primarySdi.blockSpeed}/${primarySdi.blockDist}m"
+        } else {
+            "구간 없음"
+        }
+        BridgeLog.v(
+            "[상세][Tmap] 속도 ${tmapSpeedKph ?: "?"} · GPS $gpsState" +
+                " | 제한속도 엔진 $engineRoadLimit · 번들 $bundleLimit · 후보 $candidateLimit → $confirmedRoadLimit" +
+                " | 원본 1차 $firstRawText · 2차 $secondRawText" +
+                " | 보냄 1차 ${describeSdiSlot(primarySdi)} · 2차 ${describeSdiSlot(secondarySdi)} · $sectionText" +
+                " | TBT $tbtTurnType/${tbtDist}m"
+        )
+    }
+
+    /** 원본 안전정보 JSON → "종류/제한속도/거리m(새)" 또는 "(1200ms)" — 재사용 중이면 경과 시간 */
+    private fun describeRawSdi(sdiJsonText: String?, isFresh: Boolean, ageMs: Long): String {
+        if (sdiJsonText == null) return "없음"
+        return try {
+            val sdiJson = JSONObject(sdiJsonText)
+            val freshnessText = if (isFresh) "새" else "${ageMs}ms"
+            "${sdiJson.optInt("nSdiType", -1)}/${sdiJson.optInt("nSdiSpeedLimit", -1)}/" +
+                "${sdiJson.optInt("nSdiDist", -1)}m($freshnessText)"
+        } catch (_: Exception) {
+            "해석 실패"
+        }
+    }
+
+    private fun describeSdiSlot(sdiSlot: SdiSlot): String =
+        if (sdiSlot.type < 0) "없음" else "${sdiSlot.type}/${sdiSlot.speedLimit}/${sdiSlot.dist}m"
+
+    /**
+     * OPTECH 로 보내는 1차 안전정보(카메라·방지턱)가 생기거나, 바뀌거나, 없어질 때 기록한다.
+     * (OPTECH 화면의 카메라 종류·표시 시점이 Tmap 과 다를 때 원인을 찾기 위한 로그. 거리만 줄어드는 건 기록 안 함)
+     */
+    private fun logCameraChange(
+        sentSdi: SdiSlot,
+        isFromSecondSlot: Boolean,
+        tmapOriginalSdiType: Int,
+        dropReason: String?,
+        tmapSpeedKph: Int?
+    ) {
+        val mySpeedText = tmapSpeedKph?.let { "${it}km/h" } ?: "?"
+
+        if (sentSdi.type >= 0) {
+            val isSameCamera = sentSdi.type == loggedCameraType && sentSdi.speedLimit == loggedCameraSpeedLimit
+            // 같은 종류·제한속도라도 거리가 크게 늘면 다음 카메라로 넘어간 것
+            val isNextSameKindCamera = isSameCamera && lastSentCameraDist >= 0 &&
+                sentSdi.dist > lastSentCameraDist + NEXT_CAMERA_DIST_JUMP_M
+            if (isSameCamera && !isNextSameKindCamera) {
+                lastSentCameraDist = sentSdi.dist
+                return
+            }
+
+            val changeLabel = when {
+                loggedCameraType < 0 -> "시작"
+                isNextSameKindCamera -> "다음 카메라"
+                else                 -> "바뀜"
+            }
+            val originText = when {
+                isFromSecondSlot -> "Tmap 2차 정보를 1차로 보냄"
+                tmapOriginalSdiType != sentSdi.type ->
+                    "Tmap 원본 종류 $tmapOriginalSdiType(${OptechNaviState.sdiTypeLabel(tmapOriginalSdiType)})를 바꿔 보냄"
+                else -> "Tmap 원본 그대로"
+            }
+            val sectionText = if (sentSdi.blockDist > 0) " · 구간 ${sentSdi.blockDist}m" else ""
+            BridgeLog.d(
+                "[카메라] $changeLabel: 종류 ${sentSdi.type}(${OptechNaviState.sdiTypeLabel(sentSdi.type)}) · " +
+                    "${sentSdi.speedLimit}km/h · ${sentSdi.dist}m$sectionText | $originText | 내 속도 $mySpeedText"
+            )
+            if (!isFromSecondSlot) {
+                lastSdiJsonStr?.let { BridgeLog.d("[카메라] Tmap 원본: ${it.take(CAMERA_RAW_LOG_MAX_LENGTH)}") }
+            }
+            loggedCameraType = sentSdi.type
+            loggedCameraSpeedLimit = sentSdi.speedLimit
+            lastSentCameraDist = sentSdi.dist
+            return
+        }
+
+        if (loggedCameraType < 0) return
+        val endReason = when {
+            dropReason != null           -> dropReason
+            lastSdiJsonStr == null       -> "Tmap 안전정보가 ${SDI_EXPIRE_MS / 1000}초 넘게 안 옴"
+            lastSentCameraDist in 0..PASSED_CAMERA_DIST_M -> "통과"
+            else                         -> "Tmap 이 안전정보를 해제함"
+        }
+        BridgeLog.d(
+            "[카메라] 끝: 종류 $loggedCameraType(${OptechNaviState.sdiTypeLabel(loggedCameraType)}) · " +
+                "마지막 거리 ${lastSentCameraDist}m · 사유: $endReason | 내 속도 $mySpeedText"
+        )
+        loggedCameraType = -1
+        loggedCameraSpeedLimit = -1
+        lastSentCameraDist = -1
     }
 
     /** 방지턱 대신 단속카메라를 1차로 보내기 시작하거나 끝날 때만 기록 */
@@ -485,6 +656,13 @@ class TmapDataExtractor {
 
     companion object {
         private const val SDI_EXPIRE_MS = 2000L
+
+        /** [카메라] 로그: 같은 종류인데 거리가 이만큼 늘면 다음 카메라로 본다 */
+        private const val NEXT_CAMERA_DIST_JUMP_M = 100
+        /** [카메라] 로그: 마지막 거리가 이 안이면 "통과"로 본다 */
+        private const val PASSED_CAMERA_DIST_M = 80
+        /** [카메라] 로그: Tmap 원본(JSON)은 이 길이까지만 남긴다 */
+        private const val CAMERA_RAW_LOG_MAX_LENGTH = 400
 
         /** 터널·GPS 끊김 복귀 후에도 제한속도 하락을 보류하는 시간 (RusiWay GpsLossState 와 같은 10초) */
         private const val LOCATION_RECOVERY_HOLD_MS = 10_000L

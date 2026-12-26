@@ -55,6 +55,10 @@ class OptechBridgeService : Service() {
     private val extractor = TmapDataExtractor()
     private lateinit var gpsSpeedTracker: GpsSpeedTracker
 
+    /** Tmap 데이터가 끊겨 OPTECH 에 빈 값(안전정보 해제)을 보내는 중인지 — 로그용 */
+    private var isSendingEmptyForGap = false
+    private var hasSentFreshData = false
+
     // 실차 검증용: Tmap EDC 이벤트 간격 통계 (extractDispatcher 에서만 접근)
     private var lastEdcEventMs: Long = 0L
     private var edcStatsWindowStartMs: Long = 0L
@@ -610,6 +614,7 @@ class OptechBridgeService : Service() {
             latestVersion   = latestNaviVersion.get(),
             nowMs           = System.currentTimeMillis()
         )
+        logTmapDataGap(sendDecision)
         val payloadState = when (sendDecision) {
             is CarrotPayloadSelector.Decision.SendFresh -> sendDecision.naviState
             CarrotPayloadSelector.Decision.SendEmpty    -> OptechNaviState()
@@ -622,6 +627,11 @@ class OptechBridgeService : Service() {
         val targetIp = manualIp.ifEmpty { discoveredOptechIp }
 
         val sendResult = localNetworkSockets.send(bytes, targetIp, targetPort)
+        if (BridgeLog.isVerbose) {
+            val sendKindText = if (sendDecision is CarrotPayloadSelector.Decision.SendFresh) "새 데이터" else "해제(빈 값)"
+            val sendResultText = if (sendResult.anySucceeded) "성공" else "실패"
+            BridgeLog.v("[상세][송신] $sendKindText → ${targetIp ?: "브로드캐스트"}:$targetPort $sendResultText: $payloadJson")
+        }
         if (sendResult.anySucceeded) {
             BridgeStateStore.recordSendResult(true, null)
             BridgeStateStore.setActiveNetwork(sendResult.usedLinkLabels.joinToString(", "))
@@ -677,6 +687,27 @@ class OptechBridgeService : Service() {
     private fun isRecoverableSendError(e: Exception): Boolean {
         val msg = e.message.orEmpty()
         return msg.contains("ENETUNREACH") || msg.contains("ENETDOWN") || msg.contains("EINVAL")
+    }
+
+    /**
+     * Tmap 데이터가 1.5초 넘게 끊겨 OPTECH 로 빈 값(카메라·제한속도 해제)을 보내기 시작할 때와 다시 들어올 때 기록.
+     * (OPTECH 화면에서 카메라가 일찍 사라지거나 다시 나타나는 원인 확인용)
+     */
+    private fun logTmapDataGap(sendDecision: CarrotPayloadSelector.Decision) {
+        when (sendDecision) {
+            is CarrotPayloadSelector.Decision.SendFresh -> {
+                if (isSendingEmptyForGap) BridgeLog.d("[송신] Tmap 데이터 다시 들어옴 → 안전정보 송신 재개")
+                isSendingEmptyForGap = false
+                hasSentFreshData = true
+            }
+            CarrotPayloadSelector.Decision.SendEmpty -> {
+                if (hasSentFreshData && !isSendingEmptyForGap) {
+                    BridgeLog.d("[송신] Tmap 데이터가 ${CarrotPayloadSelector.STALE_LIMIT_MS}ms 넘게 없음 → OPTECH 안전정보 해제 송신")
+                }
+                isSendingEmptyForGap = true
+            }
+            CarrotPayloadSelector.Decision.Skip -> Unit
+        }
     }
 
     companion object {
