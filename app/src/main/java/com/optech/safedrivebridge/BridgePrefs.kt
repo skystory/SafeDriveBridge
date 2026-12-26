@@ -67,6 +67,11 @@ class BridgePrefs(context: Context) {
         return elapsedSinceExitMs in 0 until RELAUNCH_BLOCK_AFTER_EXIT_MS
     }
 
+    /** "이 버전 건너뛰기"로 안내를 끈 버전 (예: 1.0.2). 더 새 버전이 나오면 다시 안내한다 */
+    var skippedUpdateVersion: String
+        get() = prefs.getString(KEY_SKIPPED_UPDATE_VERSION, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_SKIPPED_UPDATE_VERSION, value).apply()
+
     var autoStartOnLaunch: Boolean
         get() = prefs.getBoolean(KEY_AUTO_START, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_START, value).apply()
@@ -84,6 +89,7 @@ class BridgePrefs(context: Context) {
         private const val KEY_LOG_ENABLED = "log_enabled"
         private const val KEY_AUTO_EXIT_DISCONNECTED = "auto_exit_when_disconnected"
         private const val KEY_LAST_EXIT_REQUESTED_MS = "last_exit_requested_ms"
+        private const val KEY_SKIPPED_UPDATE_VERSION = "skipped_update_version"
 
         /** 종료 후 이 시간 안에 다시 열리면 시스템이 띄운 것으로 보고 바로 닫는다 */
         const val RELAUNCH_BLOCK_AFTER_EXIT_MS = 3_000L

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 업데이트 APK 를 설치 화면에 넘길 때 공개하는 폴더: 앱 전용 외부 저장소의 Download/ -->
+<paths>
+    <external-files-path
+        name="update_apk"
+        path="Download/" />
+</paths>

@@ -23,6 +23,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySettingsBinding
     private lateinit var prefs: BridgePrefs
+    private lateinit var appUpdateManager: AppUpdateManager
 
     /** 저장 위치(다운로드 폴더 등)를 사용자가 고르는 시스템 파일 저장 화면 */
     private val logFileSaveLauncher = registerForActivityResult(
@@ -31,6 +32,12 @@ class SettingsActivity : AppCompatActivity() {
         if (selectedFileUri != null) {
             exportLogFile(selectedFileUri)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 설치 권한을 허용하러 설정에 다녀왔으면 업데이트 설치를 이어간다
+        if (::appUpdateManager.isInitialized) appUpdateManager.resumePendingInstall()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,7 +63,10 @@ class SettingsActivity : AppCompatActivity() {
         binding.swAutoStart.isChecked = prefs.autoStartOnLaunch
         binding.swAutoExitDisconnected.isChecked = prefs.autoExitWhenDisconnected
 
-        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+        // 버전 표시를 누르면 업데이트를 직접 확인한다
+        appUpdateManager = AppUpdateManager(this, prefs)
+        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · 업데이트 확인"
+        binding.tvAppVersion.setOnClickListener { appUpdateManager.checkManually() }
 
         binding.btnBack.setOnClickListener { finish() }
 

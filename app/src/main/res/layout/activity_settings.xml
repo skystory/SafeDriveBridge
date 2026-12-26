@@ -333,9 +333,12 @@
             <!-- 앱 버전: 맨 아래 오른쪽 구석에 작게 -->
             <TextView
                 android:id="@+id/tvAppVersion"
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_gravity="end"
                 android:layout_marginBottom="8dp"
+                android:background="?attr/selectableItemBackground"
+                android:padding="6dp"
                 android:gravity="end"
                 android:text="v1.0.0"
                 android:textColor="@color/text_secondary"

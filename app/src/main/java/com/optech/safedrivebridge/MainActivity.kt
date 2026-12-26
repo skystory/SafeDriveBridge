@@ -46,6 +46,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 종료 버튼을 여러 번 눌러도 종료 처리는 한 번만 */
     private var isExitingApp = false
+    private lateinit var appUpdateManager: AppUpdateManager
 
     /** PIP 버튼 아이콘(시작/중지)을 서비스 상태가 바뀔 때만 다시 만들기 위한 마지막 반영 상태 */
     private var lastPipServiceRunning: Boolean? = null
@@ -120,6 +121,10 @@ class MainActivity : AppCompatActivity() {
         registerPipActionReceiver()
         registerBackKeyExitDialog()
         observeUiState()
+
+        // 새 버전 안내 (GitHub 최신 릴리스 확인) — 화면 회전 등 재생성 때는 다시 확인하지 않음
+        appUpdateManager = AppUpdateManager(this, prefs)
+        if (savedInstanceState == null) appUpdateManager.checkOnLaunch()
 
         if (prefs.tmapApiKey.isEmpty()) {
             // 처음 실행(키 없음)이면 바로 설정 화면으로 안내. 화면 회전 등 재생성 때는 다시 열지 않음
@@ -286,6 +291,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         openingSettings = false
         updatePipParams()
+        // 설치 권한을 허용하러 설정에 다녀왔으면 업데이트 설치를 이어간다
+        if (::appUpdateManager.isInitialized) appUpdateManager.resumePendingInstall()
     }
 
     private fun setupButtons() {
