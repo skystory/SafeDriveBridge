@@ -314,6 +314,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         openingSettings = false
         updatePipParams()
+        // 설정에서 "앱에서 나갈 때"를 바꾸고 돌아왔을 수 있으므로 버튼 문구를 다시 맞춘다
+        updateLeaveButtonText()
         // 배터리 설정 화면에 다녀왔으면 결과를 확인한다
         if (isWaitingBatterySettingResult) {
             isWaitingBatterySettingResult = false
@@ -349,7 +351,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnEnterPip.setOnClickListener { enterPipMode() }
+        // 설정 "앱에서 나갈 때"에 따라 PIP 전환 / 백그라운드 전환
+        binding.btnEnterPip.setOnClickListener { leaveScreenBySetting() }
+        updateLeaveButtonText()
 
         binding.btnExitApp.setOnClickListener { confirmAndExitApp() }
 
@@ -695,6 +699,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 하단 가운데 버튼 문구: 설정 "앱에서 나갈 때"가 PIP 면 "PIP 전환", 백그라운드면 "백그라운드 전환" */
+    private fun updateLeaveButtonText() {
+        binding.btnEnterPip.text = if (prefs.autoPipOnLeave) LEAVE_BUTTON_TEXT_PIP else LEAVE_BUTTON_TEXT_BACKGROUND
+    }
+
+    /** 하단 가운데 버튼: 설정 "앱에서 나갈 때"에 맞춰 PIP 창으로 바꾸거나 화면을 닫고 백그라운드로 보낸다 */
+    private fun leaveScreenBySetting() {
+        if (prefs.autoPipOnLeave) {
+            enterPipMode()
+            return
+        }
+        val isServiceRunning = BridgeStateStore.uiState.value.isServiceRunning
+        Toast.makeText(
+            this,
+            if (isServiceRunning) "백그라운드에서 계속 송신합니다. 알림을 눌러 다시 열 수 있습니다." else "백그라운드로 전환합니다.",
+            Toast.LENGTH_SHORT
+        ).show()
+        BridgeLog.d("[앱] 백그라운드 전환 버튼 (송신 중=$isServiceRunning)")
+        // 앱을 끝내지 않고 홈 화면으로 보낸다 (송신 서비스·Tmap 은 그대로 동작)
+        moveTaskToBack(true)
+    }
+
     private fun enterPipMode() {
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
             Toast.makeText(this, "이 기기는 PIP 모드를 지원하지 않습니다.", Toast.LENGTH_SHORT).show()
@@ -855,6 +881,8 @@ class MainActivity : AppCompatActivity() {
 
         /** 완전 종료 때 서비스·화면 정리를 기다렸다가 프로세스를 끝낼 시간 */
         private const val PROCESS_KILL_DELAY_MS = 500L
+        private const val LEAVE_BUTTON_TEXT_PIP = "PIP 전환"
+        private const val LEAVE_BUTTON_TEXT_BACKGROUND = "백그라운드 전환"
         /** Tmap 재시작: 주행 중지 후 안전운행을 다시 시작하기까지 기다리는 시간 */
         private const val TMAP_RESTART_DELAY_MS = 1_500L
         private const val EXIT_LOG_USER = "[앱] 사용자 종료"
