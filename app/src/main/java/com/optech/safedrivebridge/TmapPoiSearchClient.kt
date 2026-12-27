@@ -4,7 +4,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** App Key 연동 테스트 결과 */
@@ -40,20 +39,20 @@ object TmapPoiSearchClient {
      * (안전운전용 Tmap SDK 인증은 앱에서 '시작'할 때 따로 확인된다)
      */
     fun checkAppKey(appKey: String): AppKeyCheckResult {
-        val checkUrl = POI_SEARCH_URL.toHttpUrl().newBuilder()
-            .addQueryParameter("version", "1")
-            .addQueryParameter("format", "json")
-            .addQueryParameter("searchKeyword", KEY_CHECK_KEYWORD)
-            .addQueryParameter("count", "1")
-            .build()
-        val checkRequest = Request.Builder()
-            .url(checkUrl)
-            .header("appKey", appKey)
-            .header("Accept", "application/json")
-            .get()
-            .build()
-
+        // 요청 만들기도 try 안에서: 키에 헤더로 쓸 수 없는 글자가 있으면 OkHttp 가 IllegalArgumentException 을 던진다
         return try {
+            val checkUrl = POI_SEARCH_URL.toHttpUrl().newBuilder()
+                .addQueryParameter("version", "1")
+                .addQueryParameter("format", "json")
+                .addQueryParameter("searchKeyword", KEY_CHECK_KEYWORD)
+                .addQueryParameter("count", "1")
+                .build()
+            val checkRequest = Request.Builder()
+                .url(checkUrl)
+                .header("appKey", appKey)
+                .header("Accept", "application/json")
+                .get()
+                .build()
             httpClient.newCall(checkRequest).execute().use { checkResponse ->
                 if (checkResponse.isSuccessful) {
                     AppKeyCheckResult.Usable
@@ -63,7 +62,9 @@ object TmapPoiSearchClient {
                     AppKeyCheckResult.Rejected(checkResponse.code, parseServerErrorMessage(errorBody))
                 }
             }
-        } catch (e: IOException) {
+        } catch (e: IllegalArgumentException) {
+            AppKeyCheckResult.Rejected(0, "키에 쓸 수 없는 글자가 있습니다")
+        } catch (e: Exception) {
             AppKeyCheckResult.Unreachable(e.message ?: e.javaClass.simpleName)
         }
     }

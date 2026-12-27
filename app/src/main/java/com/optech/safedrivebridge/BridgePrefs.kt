@@ -26,7 +26,7 @@ class BridgePrefs(context: Context) {
     /**
      * 후면 단속 카메라(75 후면 과속, 76 후면 신호과속, 86~89 후면 구간단속)를
      * OPTECH 가 감속하는 일반 카메라 타입으로 바꿔 보낼지 여부.
-     * (OPTECH 수신부는 0,1,2,3,4,7,8 만 감속에 사용)
+     * (OPTECH 수신부는 0,1,2,3,4,8 만 감속에 사용. 7 이동식은 카메라로 받은 뒤 값을 지워 버린다)
      */
     var decelForRearCam: Boolean
         get() = prefs.getBoolean(KEY_REAR_CAM_DECEL, true)

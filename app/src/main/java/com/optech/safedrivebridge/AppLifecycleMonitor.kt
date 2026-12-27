@@ -30,14 +30,15 @@ object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
      * (백그라운드에서는 서비스가 화면을 새로 띄울 수 없어서, 살아 있는 화면에 직접 요청한다)
      */
     @Volatile
-    var exitRequestHandler: ((exitReason: String) -> Unit)? = null
+    var exitRequestHandler: ((exitReason: String?) -> Unit)? = null
 
     /**
      * 서비스 → 화면 쪽 "Tmap 안전운행 다시 시작" 요청 처리기. Tmap 지도(NavigationFragment)는 화면에 있으므로
      * MainActivity 가 살아 있는 동안 등록해 둔다. 메인 스레드에서 부른다.
+     * 돌려주는 값: 실제로 다시 시작을 걸었는지 (지도 화면이 없거나 종료 중이면 false)
      */
     @Volatile
-    var tmapRestartHandler: (() -> Unit)? = null
+    var tmapRestartHandler: (() -> Boolean)? = null
 
     fun register(application: Application) {
         if (isRegistered) return
@@ -57,7 +58,8 @@ object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
         startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
         if (startedActivityCount == 0 && !activity.isChangingConfigurations) {
             backgroundSinceMs = System.currentTimeMillis()
-            BridgeLog.d("[앱] 백그라운드로 이동")
+            // 종료 중(화면을 닫는 중)이면 백그라운드 이동이 아니므로 기록하지 않는다
+            if (!activity.isFinishing) BridgeLog.d("[앱] 백그라운드로 이동")
         }
     }
 

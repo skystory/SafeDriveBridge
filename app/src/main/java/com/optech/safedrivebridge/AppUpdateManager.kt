@@ -15,6 +15,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -39,8 +40,13 @@ class AppUpdateManager(
     private val downloadManager: DownloadManager =
         activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
 
-    /** 설치 권한을 허용하러 설정에 다녀온 뒤 이어서 설치할 APK */
+    /** 설치 권한을 허용하러 설정에 다녀온 뒤(또는 화면이 다시 보일 때) 이어서 설치할 APK */
     private var pendingInstallApkFile: File? = null
+
+    /** 업데이트 확인 중인지 (버전 표시를 여러 번 눌러도 한 번만 확인) */
+    private var isCheckingForUpdate = false
+    /** 지금 떠 있는 새 버전 안내 창 (같은 안내가 겹쳐 뜨지 않게) */
+    private var shownUpdateDialog: AlertDialog? = null
 
     /** 앱 실행 때 자동 확인: 새 버전이 없거나, 건너뛰기로 한 버전이거나, 조회에 실패하면 조용히 넘어간다 */
     fun checkOnLaunch() {
@@ -72,6 +78,11 @@ class AppUpdateManager(
 
     /** 사용자가 직접 확인 (설정 화면의 버전 표시를 눌렀을 때): 결과를 항상 알려준다 */
     fun checkManually() {
+        if (isCheckingForUpdate || shownUpdateDialog?.isShowing == true) return
+        if (activeDownloadId >= 0L) {
+            showToast("업데이트를 받는 중입니다")
+            return
+        }
         Toast.makeText(activity, "업데이트 확인 중…", Toast.LENGTH_SHORT).show()
         activity.lifecycleScope.launch { checkForUpdate(isManualCheck = true) }
     }
@@ -85,10 +96,20 @@ class AppUpdateManager(
     }
 
     private suspend fun checkForUpdate(isManualCheck: Boolean) {
-        val latestRelease = withContext(Dispatchers.IO) { AppUpdateChecker.fetchLatestRelease() }
+        if (isCheckingForUpdate) return
+        isCheckingForUpdate = true
+        val latestRelease = try {
+            withContext(Dispatchers.IO) { AppUpdateChecker.fetchLatestRelease() }
+        } finally {
+            isCheckingForUpdate = false
+        }
         if (activity.isFinishing || activity.isDestroyed) return
-        // PIP 화면에서는 안내 창을 띄우지 않는다 (다음 실행 때 다시 확인)
-        if (!isManualCheck && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity.isInPictureInPictureMode) return
+        // 자동 확인: PIP 이거나 이 화면이 앞에 없으면(설정 화면을 연 상태 등) 안내 창을 띄우지 않는다 (다음 실행 때 다시 확인)
+        if (!isManualCheck) {
+            val isInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity.isInPictureInPictureMode
+            val isScreenInFront = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (isInPip || !isScreenInFront || activeDownloadId >= 0L) return
+        }
 
         val currentVersionName = BuildConfig.VERSION_NAME
         when {
@@ -109,6 +130,7 @@ class AppUpdateManager(
     }
 
     private fun showUpdateDialog(latestRelease: LatestRelease, currentVersionName: String) {
+        if (shownUpdateDialog?.isShowing == true) return
         val changeNotes = AppUpdateChecker.extractChangeNotes(latestRelease.releaseNotes)
         val changeNotesPreview = changeNotes
             .take(RELEASE_NOTES_PREVIEW_LENGTH)
@@ -121,7 +143,7 @@ class AppUpdateManager(
             append("\n현재 v$currentVersionName → 새 버전 v${latestRelease.versionName}")
             if (changeNotesPreview.isNotEmpty()) append("\n\n변경 내용\n$changeNotesPreview")
         }
-        AlertDialog.Builder(activity)
+        shownUpdateDialog = AlertDialog.Builder(activity)
             .setMessage(dialogMessage)
             .setPositiveButton("다운로드") { _, _ -> startApkDownload(latestRelease) }
             .setNegativeButton("나중에", null)
@@ -129,6 +151,7 @@ class AppUpdateManager(
                 prefs.skippedUpdateVersion = latestRelease.versionName
                 showToast("v${latestRelease.versionName} 안내를 더 이상 띄우지 않습니다 (설정의 버전 표시로 다시 확인 가능)")
             }
+            .setOnDismissListener { shownUpdateDialog = null }
             .show()
     }
 
@@ -139,7 +162,19 @@ class AppUpdateManager(
             showToast("저장 공간을 사용할 수 없어 다운로드하지 못했습니다")
             return
         }
+        if (activeDownloadId >= 0L) {
+            showToast("업데이트를 받는 중입니다")
+            return
+        }
         val apkFile = File(downloadDirectory, apkFileName)
+        // 이미 다 받아 둔 APK(설치 권한 허용 중 앱이 다시 시작된 경우 등)가 있으면 다시 받지 않고 바로 설치
+        val isAlreadyDownloaded = apkFile.exists() && latestRelease.apkSizeBytes > 0 &&
+            apkFile.length() == latestRelease.apkSizeBytes
+        if (isAlreadyDownloaded) {
+            BridgeLog.d("[업데이트] 이미 받은 APK 로 설치: ${apkFile.name} (${formatMegabytes(apkFile.length())})")
+            installApk(apkFile)
+            return
+        }
         if (apkFile.exists()) apkFile.delete()
 
         val downloadRequest = DownloadManager.Request(Uri.parse(latestRelease.apkDownloadUrl))
@@ -148,7 +183,15 @@ class AppUpdateManager(
             .setMimeType(APK_MIME_TYPE)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, apkFileName)
-        val downloadId = downloadManager.enqueue(downloadRequest)
+        val downloadId = try {
+            downloadManager.enqueue(downloadRequest)
+        } catch (e: Exception) {
+            // 기기의 "다운로드 관리자"가 꺼져 있는 경우 등
+            BridgeLog.d("[업데이트] APK 다운로드 시작 실패: ${e.message}")
+            showToast("다운로드를 시작하지 못했습니다. 기기의 '다운로드 관리자'가 켜져 있는지 확인해 주세요")
+            return
+        }
+        activeDownloadId = downloadId
         BridgeLog.d("[업데이트] APK 다운로드 시작: ${latestRelease.apkDownloadUrl}")
 
         val progressDialog = AlertDialog.Builder(activity)
@@ -157,31 +200,56 @@ class AppUpdateManager(
             .setCancelable(false)
             .setNegativeButton("취소") { _, _ ->
                 downloadManager.remove(downloadId)
+                activeDownloadId = NO_ACTIVE_DOWNLOAD
                 BridgeLog.d("[업데이트] APK 다운로드 취소")
             }
             .show()
 
         activity.lifecycleScope.launch {
-            while (progressDialog.isShowing) {
-                val downloadProgress = queryDownloadProgress(downloadId) ?: break
-                when (downloadProgress.status) {
-                    DownloadManager.STATUS_SUCCESSFUL -> {
+            try {
+                while (progressDialog.isShowing) {
+                    val downloadProgress = queryDownloadProgress(downloadId)
+                    if (downloadProgress == null) {
+                        // 알림에서 다운로드를 취소하는 등 밖에서 지워진 경우
                         progressDialog.dismiss()
-                        BridgeLog.d("[업데이트] APK 다운로드 완료: ${apkFile.name} (${formatMegabytes(apkFile.length())})")
-                        installApk(apkFile)
+                        BridgeLog.d("[업데이트] APK 다운로드가 중단됨 (다운로드 목록에서 사라짐)")
+                        showToast("다운로드가 중단되었습니다")
                         return@launch
                     }
-                    DownloadManager.STATUS_FAILED -> {
-                        progressDialog.dismiss()
-                        BridgeLog.d("[업데이트] APK 다운로드 실패 (사유 코드=${downloadProgress.failureReason})")
-                        showToast("다운로드에 실패했습니다 (사유 코드 ${downloadProgress.failureReason})")
-                        return@launch
+                    when (downloadProgress.status) {
+                        DownloadManager.STATUS_SUCCESSFUL -> {
+                            progressDialog.dismiss()
+                            BridgeLog.d("[업데이트] APK 다운로드 완료: ${apkFile.name} (${formatMegabytes(apkFile.length())})")
+                            installWhenScreenVisible(apkFile)
+                            return@launch
+                        }
+                        DownloadManager.STATUS_FAILED -> {
+                            progressDialog.dismiss()
+                            BridgeLog.d("[업데이트] APK 다운로드 실패 (사유 코드=${downloadProgress.failureReason})")
+                            showToast("다운로드에 실패했습니다 (사유 코드 ${downloadProgress.failureReason})")
+                            return@launch
+                        }
+                        else -> progressDialog.setMessage(describeProgress(downloadProgress, latestRelease.apkSizeBytes))
                     }
-                    else -> progressDialog.setMessage(describeProgress(downloadProgress, latestRelease.apkSizeBytes))
+                    delay(DOWNLOAD_POLL_INTERVAL_MS)
                 }
-                delay(DOWNLOAD_POLL_INTERVAL_MS)
+            } finally {
+                if (activeDownloadId == downloadId) activeDownloadId = NO_ACTIVE_DOWNLOAD
             }
         }
+    }
+
+    /**
+     * 다 받았을 때 화면이 보이면 바로 설치 화면을 열고, 백그라운드면 다음에 화면이 보일 때(onResume) 연다.
+     * (안드로이드 10 이상은 백그라운드에서 다른 화면을 열 수 없다)
+     */
+    private fun installWhenScreenVisible(apkFile: File) {
+        if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            installApk(apkFile)
+            return
+        }
+        BridgeLog.d("[업데이트] 화면이 꺼져 있어 다음에 앱을 열 때 설치 화면을 엽니다")
+        pendingInstallApkFile = apkFile
     }
 
     private data class DownloadProgress(
@@ -225,8 +293,14 @@ class AppUpdateManager(
                 val unknownSourcesIntent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${activity.packageName}")
-                )
-                activity.startActivity(unknownSourcesIntent)
+                ).addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+                try {
+                    activity.startActivity(unknownSourcesIntent)
+                } catch (_: Exception) {
+                    // 이 설정 화면이 없는 기기(일부 관리형 기기 등)
+                    pendingInstallApkFile = null
+                    showToast("설정 화면을 열 수 없습니다. 설정 → 앱 → 특별한 접근 → 출처를 알 수 없는 앱 설치에서 허용해 주세요")
+                }
             }
             .setNegativeButton("취소") { _, _ -> pendingInstallApkFile = null }
             .show()
@@ -243,9 +317,16 @@ class AppUpdateManager(
         val apkContentUri = FileProvider.getUriForFile(activity, "${activity.packageName}.updatefileprovider", apkFile)
         val installIntent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(apkContentUri, APK_MIME_TYPE)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            )
         BridgeLog.d("[업데이트] 설치 화면 열기: ${apkFile.name}")
-        activity.startActivity(installIntent)
+        try {
+            activity.startActivity(installIntent)
+        } catch (e: Exception) {
+            BridgeLog.d("[업데이트] 설치 화면 열기 실패: ${e.message}")
+            showToast("설치 화면을 열 수 없습니다")
+        }
     }
 
     private fun showToast(message: String) {
@@ -256,6 +337,11 @@ class AppUpdateManager(
         String.format(Locale.US, "%.1f MB", sizeBytes / (1024.0 * 1024.0))
 
     companion object {
+        private const val NO_ACTIVE_DOWNLOAD = -1L
+
+        /** 받는 중인 다운로드 (없으면 -1). 메인·설정 화면의 업데이트 관리자가 함께 보도록 공유한다 */
+        @Volatile private var activeDownloadId: Long = NO_ACTIVE_DOWNLOAD
+
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
         private const val LAUNCH_CHECK_DELAY_MS = 2_000L
         private const val DOWNLOAD_POLL_INTERVAL_MS = 500L

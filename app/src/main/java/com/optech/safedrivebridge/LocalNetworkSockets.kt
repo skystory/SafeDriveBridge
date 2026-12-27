@@ -66,6 +66,9 @@ class LocalNetworkSockets(context: Context) {
 
     private class OpenSocket(val link: LocalLink, val socket: DatagramSocket)
 
+    /** 열린 송신 소켓이 하나도 없음 (서비스가 이 경우를 [네트워크] 경고와 같은 사건으로 보고 따로 기록하지 않는다) */
+    class NoUsableNetworkException : IllegalStateException("사용할 로컬 네트워크 없음")
+
     private val connectivityManager =
         context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
@@ -76,6 +79,15 @@ class LocalNetworkSockets(context: Context) {
     private var lastLoggedInterfaceSummary = ""
     /** "쓸 네트워크 없음" 경고를 이미 남겼는지 (상태가 바뀔 때만 기록) */
     private var isNoLinkWarningLogged = false
+    /** 소켓 열기 실패를 마지막으로 기록한 내용 (로컬 IP → 오류). 같은 실패가 5초마다 반복 기록되지 않게 */
+    private val lastOpenFailureByIp = HashMap<String, String>()
+
+    /** 서비스가 끝나 더는 소켓을 열지 않음 (늦게 도는 작업이 소켓을 다시 열어 남기지 않게) */
+    @Volatile private var isShutDown = false
+
+    /** 송신 대상 IP 문자열과 변환 결과 (패킷마다 다시 변환하지 않게) */
+    private var cachedTargetIpText: String? = null
+    private var cachedTargetAddress: Inet4Address? = null
 
     /**
      * @param optechIp 비콘으로 찾은(또는 수동 입력한) OPTECH IP. 이 IP 와 같은 대역의 인터페이스는
@@ -83,7 +95,9 @@ class LocalNetworkSockets(context: Context) {
      */
     @Synchronized
     fun refresh(networkMode: BridgeNetworkMode, optechIp: String? = null) {
-        logInterfaceSummaryIfChanged()
+        if (isShutDown) return
+        // 인터페이스 목록 로그는 로그 기록이 켜져 있을 때만 만든다 (인터페이스 조회·문자열 정렬 비용)
+        if (BridgeLog.isLogEnabled) logInterfaceSummaryIfChanged()
         val optechAddress = optechIp?.let { parseIpv4(it) }
         val wantedLinks = findLocalLinks()
             .filter { link ->
@@ -124,6 +138,7 @@ class LocalNetworkSockets(context: Context) {
             if (openSockets.containsKey(localIp)) continue
             val linkSocket = openLinkSocket(link) ?: continue
             openSockets[localIp] = OpenSocket(link, linkSocket)
+            lastOpenFailureByIp.remove(localIp)
             BridgeLog.d("[네트워크] 송신 소켓 열림: ${link.displayLabel}/${link.prefixLength}")
         }
     }
@@ -133,15 +148,15 @@ class LocalNetworkSockets(context: Context) {
      */
     @Synchronized
     fun send(payloadBytes: ByteArray, targetIp: String?, targetPort: Int): SendResult {
-        if (openSockets.isEmpty()) {
-            return SendResult(false, IllegalStateException("사용할 로컬 네트워크 없음"), emptyList())
+        if (isShutDown || openSockets.isEmpty()) {
+            return SendResult(false, NoUsableNetworkException(), emptyList())
         }
 
         val sendPlan: List<Pair<OpenSocket, InetAddress>> = if (targetIp != null) {
-            val targetAddress = try { InetAddress.getByName(targetIp) } catch (_: Exception) { null }
+            val targetAddress = resolveTargetAddress(targetIp)
                 ?: return SendResult(false, IllegalArgumentException("잘못된 IP: $targetIp"), emptyList())
             val sameSubnetSockets = openSockets.values.filter { openSocket ->
-                targetAddress is Inet4Address && isSameSubnet(
+                isSameSubnet(
                     openSocket.link.localAddress.address,
                     targetAddress.address,
                     openSocket.link.prefixLength
@@ -180,6 +195,22 @@ class LocalNetworkSockets(context: Context) {
         isNoLinkWarningLogged = false
     }
 
+    /** 서비스 종료: 소켓을 모두 닫고, 이후 refresh·send 를 무시한다 */
+    @Synchronized
+    fun shutdown() {
+        isShutDown = true
+        closeAll()
+    }
+
+    /** 송신 대상 IP → 주소. 숫자 IPv4 만 받는다 (DNS 조회를 하지 않게). 같은 IP 면 이전 변환 결과를 쓴다 */
+    private fun resolveTargetAddress(targetIp: String): Inet4Address? {
+        if (targetIp != cachedTargetIpText) {
+            cachedTargetIpText = targetIp
+            cachedTargetAddress = parseIpv4(targetIp)
+        }
+        return cachedTargetAddress
+    }
+
     private fun closeSocket(localIp: String) {
         val openSocket = openSockets.remove(localIp) ?: return
         try { openSocket.socket.close() } catch (_: Exception) {}
@@ -197,7 +228,12 @@ class LocalNetworkSockets(context: Context) {
                 broadcast = true
             }
         } catch (e: Exception) {
-            BridgeLog.d("[네트워크] 소켓 열기 실패 ${link.displayLabel}: ${e.message}")
+            // 같은 링크가 같은 이유로 계속 실패하면 처음 한 번만 남긴다
+            val failureText = e.message ?: e.javaClass.simpleName
+            if (lastOpenFailureByIp[link.localIp] != failureText) {
+                lastOpenFailureByIp[link.localIp] = failureText
+                BridgeLog.d("[네트워크] 소켓 열기 실패 ${link.displayLabel}: $failureText")
+            }
             null
         }
     }
@@ -253,10 +289,17 @@ class LocalNetworkSockets(context: Context) {
                     .filter { it.address is Inet4Address }
                     .map { "${it.address.hostAddress}/${it.networkPrefixLength}" }
                 val excludedKeyword = EXCLUDED_INTERFACE_KEYWORDS.firstOrNull { interfaceName.lowercase().contains(it) }
+                // 송신에 쓰지 않는 인터페이스(모바일 데이터 등)는 IP 를 빼고 이름만 남긴다
+                // (주행 중 모바일 IP 가 바뀔 때마다 목록 전체가 다시 기록되지 않게)
+                if (excludedKeyword != null) {
+                    if (networkInterface.isUp && ipv4Descriptions.isNotEmpty()) {
+                        interfaceDescriptions.add("$interfaceName[제외:$excludedKeyword]")
+                    }
+                    continue
+                }
                 val classification = when {
                     !networkInterface.isUp      -> "꺼짐"
                     ipv4Descriptions.isEmpty()  -> "IPv4없음"
-                    excludedKeyword != null     -> "제외:$excludedKeyword"
                     wifiNetworkByInterface.containsKey(interfaceName) -> LinkKind.WIFI_CLIENT.label
                     else                        -> LinkKind.HOTSPOT.label
                 }
@@ -274,8 +317,11 @@ class LocalNetworkSockets(context: Context) {
         }
     }
 
-    private fun parseIpv4(ipText: String): Inet4Address? =
-        try { InetAddress.getByName(ipText) as? Inet4Address } catch (_: Exception) { null }
+    /** 숫자 IPv4 만 변환한다 (숫자가 아니면 DNS 조회를 하지 않고 null) */
+    private fun parseIpv4(ipText: String): Inet4Address? {
+        if (!isValidIpv4Text(ipText)) return null
+        return try { InetAddress.getByName(ipText) as? Inet4Address } catch (_: Exception) { null }
+    }
 
     /** 폰이 "접속한" Wi-Fi 네트워크 (인터페이스 이름 → Network). 핫스팟은 여기 나오지 않는다. */
     @Suppress("DEPRECATION")
@@ -297,6 +343,15 @@ class LocalNetworkSockets(context: Context) {
     companion object {
         /** 송신에 쓰지 않는 인터페이스 (모바일 데이터·VPN·블루투스 테더링 bt-pan 등. OPTECH 는 Wi-Fi 로만 붙는다) */
         private val EXCLUDED_INTERFACE_KEYWORDS = listOf("rmnet", "ccmni", "wwan", "tun", "ppp", "clat", "dummy", "bt-pan")
+
+        /** "192.168.0.10" 처럼 숫자 4칸(각 0~255)인 IPv4 인지 (설정 저장 때도 쓴다) */
+        fun isValidIpv4Text(ipText: String): Boolean {
+            val ipParts = ipText.trim().split('.')
+            if (ipParts.size != 4) return false
+            return ipParts.all { ipPart ->
+                ipPart.isNotEmpty() && ipPart.length <= 3 && ipPart.all(Char::isDigit) && ipPart.toInt() in 0..255
+            }
+        }
 
         /** IPv4 두 주소가 prefixLength 기준 같은 대역인지 */
         fun isSameSubnet(firstAddress: ByteArray, secondAddress: ByteArray, prefixLength: Int): Boolean {

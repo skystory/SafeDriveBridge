@@ -5,9 +5,10 @@ import android.util.Log
 import java.io.File
 import java.io.FileWriter
 import java.io.OutputStream
-import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -20,7 +21,7 @@ import java.util.concurrent.TimeUnit
  *    설정 화면의 "로그 파일 다운로드"로 날짜 순서대로 합쳐 내보낸다.
  *  - **최근 7일(오늘 포함)치만 보관**한다. 그보다 오래된 날짜 파일은 앱 시작·날짜가 바뀔 때·
  *    내보내기 전에 자동으로 지운다.
- *  - 하루 파일이 10MB 를 넘으면 그날은 더 쓰지 않는다. (최대 약 70MB)
+ *  - 하루 파일이 10MB(상세 로그를 켠 날은 30MB)를 넘으면 그날은 더 쓰지 않는다. (7일 최대 약 70~210MB)
  *  - PC 에서는 `adb logcat -s SafeDriveBridge` 로도 볼 수 있다.
  */
 object BridgeLog {
@@ -39,33 +40,52 @@ object BridgeLog {
     /** 상세 로그를 켰을 때 하루 최대 용량 (1초마다 기록해 1시간에 약 2MB) */
     private const val MAX_DAILY_VERBOSE_LOG_FILE_BYTES = 30L * 1024 * 1024
     private const val FLUSH_WAIT_SECONDS = 3L
+    /** 비정상 종료 때 대기 중인 로그를 쓰려고 기다리는 최대 시간 */
+    private const val CRASH_FLUSH_WAIT_MS = 300L
+    private const val LOG_THREAD_NAME = "SafeDriveBridge-Log"
 
     @Volatile private var isEnabled: Boolean = false
     @Volatile private var isVerboseEnabled: Boolean = false
+
+    /** 로그 기록이 켜져 있는지 (로그용으로만 하는 무거운 조회를 건너뛸 때 확인) */
+    val isLogEnabled: Boolean
+        get() = isEnabled
 
     /** 상세 로그를 남길지 (로그 기록 + 상세 로그 둘 다 켜져 있을 때). 상세 로그 문자열을 만들기 전에 확인한다 */
     val isVerbose: Boolean
         get() = isEnabled && isVerboseEnabled
 
-    private val maxDailyLogFileBytes: Long
-        get() = if (isVerboseEnabled) MAX_DAILY_VERBOSE_LOG_FILE_BYTES else MAX_DAILY_LOG_FILE_BYTES
+    /** 상세 로그를 켠 적이 있는 날 (yyyyMMdd). 그날은 상세 로그를 꺼도 30MB 한도를 쓴다. 쓰기 스레드에서만 사용. */
+    private var verboseUsedDayKey: String = ""
+
+    /** 그날 쓸 하루 한도 (상세 로그를 켜 둔 날은 30MB) */
+    private fun maxDailyLogFileBytes(dayKey: String): Long =
+        if (isVerboseEnabled || verboseUsedDayKey == dayKey) MAX_DAILY_VERBOSE_LOG_FILE_BYTES else MAX_DAILY_LOG_FILE_BYTES
     @Volatile private var isCrashLoggerInstalled = false
     @Volatile private var logDirectory: File? = null
 
     /** 마지막으로 오래된 로그를 정리한 날 (yyyyMMdd). 날짜가 바뀌면 다시 정리한다. 쓰기 스레드에서만 사용. */
     private var lastPrunedDayKey: String = ""
 
-    /** 하루 용량을 넘겨 기록을 멈춘 날 (yyyyMMdd). 쓰기 스레드에서만 사용. */
+    /** 하루 용량을 넘겨 기록을 멈춘 날 (yyyyMMdd)과 그때의 한도. 한도가 커지면(상세 로그 켬) 다시 쓴다. 쓰기 스레드에서만 사용. */
     private var sizeLimitReachedDayKey: String = ""
+    private var sizeLimitReachedBytes: Long = 0L
 
     /** 파일 쓰기는 한 스레드에서 순서대로 처리 (호출 스레드를 막지 않음) */
     private val fileWriteExecutor: ExecutorService by lazy {
         Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "SafeDriveBridge-Log").apply { isDaemon = true }
+            Thread(runnable, LOG_THREAD_NAME).apply { isDaemon = true }
         }
     }
-    private val logTimestampFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.KOREA)
-    private val dayKeyFormat = SimpleDateFormat("yyyyMMdd", Locale.KOREA)
+    /** 쓰기 스레드와 비정상 종료 기록(다른 스레드)이 함께 쓰므로 스레드에 안전한 DateTimeFormatter 를 쓴다 */
+    private val logTimestampFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.KOREA)
+    private val dayKeyFormat = DateTimeFormatter.ofPattern("yyyyMMdd", Locale.KOREA)
+
+    private fun formatTimestamp(epochMs: Long): String =
+        logTimestampFormat.format(Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()))
+
+    private fun formatDayKey(epochMs: Long): String =
+        dayKeyFormat.format(Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()))
 
     /** 앱 화면·서비스 시작 시 호출. 저장된 "로그 기록 사용" 설정을 읽고 오래된 로그를 정리한다. */
     fun init(context: Context) {
@@ -88,6 +108,8 @@ object BridgeLog {
         isCrashLoggerInstalled = true
         val previousCrashHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { crashedThread, crashError ->
+            // 죽기 직전 대기 중이던 로그를 먼저 쓰고(마지막 상황이 가장 중요) 원인을 그 뒤에 남긴다
+            if (crashedThread.name != LOG_THREAD_NAME) waitForPendingWrites(CRASH_FLUSH_WAIT_MS)
             writeCrashSynchronously(crashedThread, crashError)
             previousCrashHandler?.uncaughtException(crashedThread, crashError)
         }
@@ -99,7 +121,7 @@ object BridgeLog {
         try {
             val crashedAtMs = System.currentTimeMillis()
             FileWriter(dailyLogFile(targetDirectory, crashedAtMs), true).use { logWriter ->
-                logWriter.append(logTimestampFormat.format(Date(crashedAtMs)))
+                logWriter.append(formatTimestamp(crashedAtMs))
                     .append(" [오류] 앱 비정상 종료 (스레드=${crashedThread.name})\n")
                     .append(crashError.stackTraceToString())
                     .append('\n')
@@ -161,10 +183,17 @@ object BridgeLog {
         return orderedLogFiles(targetDirectory).sumOf { it.length() }
     }
 
+    /** 로그 삭제. 쓰기 스레드에서 지워 삭제 중에 새 기록이 끼어들지 않게 하고, 오늘 멈춘 기록도 다시 시작한다 */
     fun clear() {
-        waitForPendingWrites()
         val targetDirectory = logDirectory ?: return
-        orderedLogFiles(targetDirectory).forEach { it.delete() }
+        try {
+            fileWriteExecutor.submit {
+                orderedLogFiles(targetDirectory).forEach { it.delete() }
+                sizeLimitReachedDayKey = ""
+                sizeLimitReachedBytes = 0L
+            }.get(FLUSH_WAIT_SECONDS, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+        }
     }
 
     /**
@@ -186,7 +215,7 @@ object BridgeLog {
             }
             if (isExpired && logFile.delete()) deletedFileCount++
         }
-        lastPrunedDayKey = dayKeyFormat.format(Date(nowMs))
+        lastPrunedDayKey = formatDayKey(nowMs)
         return deletedFileCount
     }
 
@@ -202,7 +231,7 @@ object BridgeLog {
     }
 
     internal fun dailyLogFile(targetDirectory: File, loggedAtMs: Long): File =
-        File(targetDirectory, DAILY_LOG_FILE_PREFIX + dayKeyFormat.format(Date(loggedAtMs)) + DAILY_LOG_FILE_SUFFIX)
+        File(targetDirectory, DAILY_LOG_FILE_PREFIX + formatDayKey(loggedAtMs) + DAILY_LOG_FILE_SUFFIX)
 
     /** "safedrive_log_20261223.txt" → "20261223" (날짜 파일이 아니면 null) */
     private fun dayKeyOf(logFile: File): String? {
@@ -214,7 +243,7 @@ object BridgeLog {
 
     /** 보관하는 가장 오래된 날 (오늘이 23일이고 7일 보관이면 17일) */
     private fun oldestKeptDayKey(nowMs: Long): String =
-        dayKeyFormat.format(Date(dayStartMs(nowMs, daysAgo = RETENTION_DAYS - 1)))
+        formatDayKey(dayStartMs(nowMs, daysAgo = RETENTION_DAYS - 1))
 
     private fun dayStartMs(nowMs: Long, daysAgo: Int): Long =
         Calendar.getInstance(Locale.KOREA).apply {
@@ -228,24 +257,33 @@ object BridgeLog {
 
     private fun appendLogLine(targetDirectory: File, loggedAtMs: Long, message: String) {
         try {
-            val dayKey = dayKeyFormat.format(Date(loggedAtMs))
+            val dayKey = formatDayKey(loggedAtMs)
             if (dayKey != lastPrunedDayKey) {
                 pruneOldLogFiles(targetDirectory, loggedAtMs)
             }
-            if (dayKey == sizeLimitReachedDayKey) return
+            if (isVerboseEnabled) verboseUsedDayKey = dayKey
+            val dailyLimitBytes = maxDailyLogFileBytes(dayKey)
+            if (dayKey == sizeLimitReachedDayKey) {
+                // 멈춘 뒤 한도가 커졌으면(상세 로그를 켬) 다시 쓴다
+                if (dailyLimitBytes <= sizeLimitReachedBytes) return
+                sizeLimitReachedDayKey = ""
+            }
 
             val dailyLogFile = dailyLogFile(targetDirectory, loggedAtMs)
-            val isSizeLimitReached = dailyLogFile.length() > maxDailyLogFileBytes
+            val isSizeLimitReached = dailyLogFile.length() > dailyLimitBytes
             FileWriter(dailyLogFile, true).use { logWriter ->
-                logWriter.append(logTimestampFormat.format(Date(loggedAtMs))).append(' ')
+                logWriter.append(formatTimestamp(loggedAtMs)).append(' ')
                 if (isSizeLimitReached) {
-                    logWriter.append("[로그] 오늘 로그가 ${maxDailyLogFileBytes / 1024 / 1024}MB 를 넘어 내일까지 기록을 멈춥니다")
+                    logWriter.append("[로그] 오늘 로그가 ${dailyLimitBytes / 1024 / 1024}MB 를 넘어 내일까지 기록을 멈춥니다")
                 } else {
                     logWriter.append(message)
                 }
                 logWriter.append('\n')
             }
-            if (isSizeLimitReached) sizeLimitReachedDayKey = dayKey
+            if (isSizeLimitReached) {
+                sizeLimitReachedDayKey = dayKey
+                sizeLimitReachedBytes = dailyLimitBytes
+            }
         } catch (_: Exception) {
         }
     }
@@ -257,10 +295,10 @@ object BridgeLog {
         }
     }
 
-    /** 내보내기·삭제 전에 대기 중인 쓰기를 끝낸다 */
-    private fun waitForPendingWrites() {
+    /** 내보내기·비정상 종료 전에 대기 중인 쓰기를 끝낸다 */
+    private fun waitForPendingWrites(maxWaitMs: Long = FLUSH_WAIT_SECONDS * 1000) {
         try {
-            fileWriteExecutor.submit {}.get(FLUSH_WAIT_SECONDS, TimeUnit.SECONDS)
+            fileWriteExecutor.submit {}.get(maxWaitMs, TimeUnit.MILLISECONDS)
         } catch (_: Exception) {
         }
     }

@@ -22,6 +22,8 @@ package com.optech.safedrivebridge
  *      · 하락 대기 중 현재 값이 잠깐(dropCancelMs 미만) 다시 들어와도 대기 시간을 처음부터 다시 재지 않는다
  *        (현재 값이 잘못 잡힌 높은 값일 때, 그 값이 가끔 섞여 들어와 하락이 영영 반영되지 않는 문제 방지)
  *  - 값 없음(30 미만): 이전 값 유지 (OPTECH 수신부도 -1 을 받으면 이전 값을 유지함)
+ *      · 단, 값 없음이 invalidResetMs 이상 이어지면 대기 중인 하락·상승을 버리고 다음 값부터 다시 잰다
+ *        (램프에서 옆 도로 값 → 한동안 값 없음 → 옆 도로 값 한 번 더, 처럼 두 번만 잡혀도 반영되던 문제 방지)
  */
 class RoadLimitStabilizer(
     private val dropHoldMs: Long = DROP_HOLD_MS,
@@ -29,7 +31,8 @@ class RoadLimitStabilizer(
     private val dropCancelMs: Long = DROP_CANCEL_MS,
     private val bigRiseHoldMs: Long = BIG_RISE_HOLD_MS,
     private val firstValueHoldMs: Long = FIRST_VALUE_HOLD_MS,
-    private val nearTurnDistM: Int = NEAR_TURN_DIST_M
+    private val nearTurnDistM: Int = NEAR_TURN_DIST_M,
+    private val invalidResetMs: Long = INVALID_RESET_MS
 ) {
     var confirmedLimit: Int = -1
         private set
@@ -47,6 +50,9 @@ class RoadLimitStabilizer(
     /** 하락 대기 중 현재(확정) 값이 연속으로 다시 들어오기 시작한 시각 (0 = 아님) */
     private var confirmedSeenSinceMs: Long = 0L
 
+    /** 값 없음(30 미만)이 이어지기 시작한 시각 (0 = 마지막 값이 유효) */
+    private var invalidSinceMs: Long = 0L
+
     fun update(
         candidateLimit: Int,
         nowMs: Long,
@@ -55,7 +61,11 @@ class RoadLimitStabilizer(
         vehicleSpeedKph: Double?,
         holdDrops: Boolean = false
     ): Int {
-        if (candidateLimit < MIN_VALID_LIMIT) return confirmedLimit
+        if (candidateLimit < MIN_VALID_LIMIT) {
+            onInvalidValue(nowMs)
+            return confirmedLimit
+        }
+        invalidSinceMs = 0L
         if (confirmedLimit < MIN_VALID_LIMIT) {
             onFirstValue(candidateLimit, nowMs, vehicleSpeedKph, holdDrops)
             return confirmedLimit
@@ -70,8 +80,18 @@ class RoadLimitStabilizer(
 
     fun reset() {
         confirmedLimit = -1
+        invalidSinceMs = 0L
         clearPendingDrop()
         clearPendingRise()
+    }
+
+    /** 값 없음이 invalidResetMs 이상 이어지면 대기 중인 하락·상승(처음 값 포함)을 버린다 */
+    private fun onInvalidValue(nowMs: Long) {
+        if (invalidSinceMs == 0L) invalidSinceMs = nowMs
+        if (nowMs - invalidSinceMs >= invalidResetMs) {
+            clearPendingDrop()
+            clearPendingRise()
+        }
     }
 
     /** 현재 값과 같은 값: 큰 상승 대기는 취소, 하락 대기는 현재 값이 dropCancelMs 이상 이어질 때만 취소 */
@@ -193,6 +213,9 @@ class RoadLimitStabilizer(
 
         /** 큰 상승(20km/h 이상) 확인 시간 */
         const val BIG_RISE_HOLD_MS = 3_000L
+
+        /** 값 없음이 이만큼 이어지면 대기 중인 하락·상승을 버린다 (EDC 1초 주기 기준 2~3회 연속) */
+        const val INVALID_RESET_MS = 1_500L
 
         const val NEAR_TURN_DIST_M = 250
         private const val BIG_DROP_KPH = 20

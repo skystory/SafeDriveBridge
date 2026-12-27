@@ -45,10 +45,24 @@ class MainActivity : AppCompatActivity() {
     private var navigationFragment: NavigationFragment? = null
     private var initializedApiKey: String? = null
     private var isInitializingSdk = false
-    private var openingSettings = false
+    /**
+     * 앱이 직접 다른 화면(설정·권한·배터리·설치 화면)을 여는 중인지.
+     * 안드로이드 11 이하는 이때도 onUserLeaveHint 가 불려 자동 PIP 로 바뀌므로 막는다.
+     */
+    private var isOpeningOwnScreen = false
 
     /** 종료 버튼을 여러 번 눌러도 종료 처리는 한 번만 */
     private var isExitingApp = false
+    /** 종료 직후 다시 열린 화면을 바로 닫는 중 (Tmap SDK 를 초기화한 적이 없으므로 SDK 종료는 건너뜀) */
+    private var isClosingRightAfterExit = false
+    /** [오디오] 로그: 마지막으로 기록한 "다른 앱 소리 자동 줄이기" 값 (같은 값이면 다시 기록하지 않음) */
+    private var lastLoggedMusicVolumeAutoControl: Boolean? = null
+    /** [Tmap] 로그: 마지막으로 기록한 백그라운드 동작 유지 설정 결과 */
+    private var lastLoggedBackgroundKeepResult: Boolean? = null
+
+    /** 서비스 → 화면 요청 처리기 (onDestroy 에서 자기 것일 때만 내려놓으려고 참조를 둔다) */
+    private val appExitRequestHandler: (String?) -> Unit = { _ -> exitApp(exitLogMessage = null) }
+    private val tmapSafeDriveRestartHandler: () -> Boolean = { restartTmapSafeDrive() }
     /** 배터리 "제한 없음" 설정 화면을 열어 둔 상태 (돌아오면 결과 확인) */
     private var isWaitingBatterySettingResult = false
     /** 위치 권한 설정 화면(앱 정보)을 열어 둔 상태 (돌아오면 결과 확인) */
@@ -85,9 +99,17 @@ class MainActivity : AppCompatActivity() {
     /** 위치 "항상 허용" 요청 (안드로이드 10: 선택 창, 11 이상: 위치 권한 설정 화면으로 이동) */
     private val backgroundLocationLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { _ ->
+    ) { isBackgroundGranted ->
+        // 여러 번 거부해 시스템이 더 묻지 않고 바로 거부한 경우: 앱 정보 화면으로 직접 안내한다
+        val isPermanentlyDenied = !isBackgroundGranted &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        if (isPermanentlyDenied) {
+            BridgeLog.d("[위치] '항상 허용' 요청이 바로 거부됨 → 앱 정보 화면으로 안내")
+            openAppDetailsForLocation()
+            return@registerForActivityResult
+        }
         reportLocationSettingResult()
-        continueStartupSettingChecks()
     }
 
     private val settingsLauncher = registerForActivityResult(
@@ -119,19 +141,20 @@ class MainActivity : AppCompatActivity() {
             val elapsedSinceExitMs = System.currentTimeMillis() - prefs.lastExitRequestedMs
             BridgeLog.d("[앱] 종료 직후(${elapsedSinceExitMs}ms) 다시 열려 바로 닫습니다")
             isExitingApp = true
+            isClosingRightAfterExit = true
             finishAndRemoveTask()
             return
         }
 
-        // 백그라운드 여부 추적 + 서비스의 자동 종료 요청을 이 화면이 받아 완전 종료한다
+        // 백그라운드 여부 추적 + 서비스의 종료·Tmap 재시작 요청을 이 화면이 받는다
         AppLifecycleMonitor.register(application)
-        AppLifecycleMonitor.exitRequestHandler = { _ -> exitApp(EXIT_LOG_AUTO) }
-        AppLifecycleMonitor.tmapRestartHandler = { restartTmapSafeDrive() }
+        AppLifecycleMonitor.exitRequestHandler = appExitRequestHandler
+        AppLifecycleMonitor.tmapRestartHandler = tmapSafeDriveRestartHandler
 
-        // 알림의 "앱 종료"로 앱이 새로 열린 경우: 화면을 준비하지 않고 바로 종료
-        if (intent?.action == ACTION_EXIT_APP) {
-            exitApp()
-            return
+        // 다크 모드 전환 등으로 화면이 다시 만들어졌으면 남아 있는 Tmap 지도 화면을 다시 잡는다
+        // (Tmap 자동 재시작·종료 때 stopDrive 가 이 참조를 쓴다)
+        if (savedInstanceState != null) {
+            navigationFragment = supportFragmentManager.findFragmentById(R.id.tmapUILayout) as? NavigationFragment
         }
 
         updatePipModeVisibility(isInPictureInPictureMode)
@@ -157,9 +180,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        // 이 화면이 사라지면 서비스가 직접 종료하도록 처리기를 내려놓는다 (화면 회전 시엔 새 화면이 다시 등록)
-        AppLifecycleMonitor.exitRequestHandler = null
-        AppLifecycleMonitor.tmapRestartHandler = null
+        // 이 화면이 사라지면 서비스가 직접 종료하도록 처리기를 내려놓는다.
+        // 새 화면이 먼저 등록한 경우를 지우지 않게 자기 것일 때만 내려놓는다.
+        if (AppLifecycleMonitor.exitRequestHandler === appExitRequestHandler) {
+            AppLifecycleMonitor.exitRequestHandler = null
+        }
+        if (AppLifecycleMonitor.tmapRestartHandler === tmapSafeDriveRestartHandler) {
+            AppLifecycleMonitor.tmapRestartHandler = null
+        }
         try {
             unregisterReceiver(pipActionReceiver)
         } catch (_: Exception) {
@@ -167,7 +195,7 @@ class MainActivity : AppCompatActivity() {
         // super.onDestroy() 에서 지도 화면(NavigationFragment)이 먼저 정리된다
         super.onDestroy()
         navigationFragment = null
-        if (isExitingApp) finishTmapSdkAndProcess()
+        if (isExitingApp) finishTmapSdkAndProcess(isSdkInitialized = !isClosingRightAfterExit)
     }
 
     private fun registerPipActionReceiver() {
@@ -194,12 +222,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
         checkPermissionsAndStart()
-    }
-
-    /** 알림의 "앱 종료" (앱이 이미 열려 있을 때는 singleTask 라 여기로 온다) */
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (intent.action == ACTION_EXIT_APP) exitApp()
     }
 
     /**
@@ -246,14 +268,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 완전 종료 (하단 앱 종료 버튼 · PIP 종료 버튼 · 뒤로가기 종료 · 알림의 앱 종료 공통)
+     * 완전 종료 (하단 앱 종료 버튼 · PIP 종료 버튼 · 뒤로가기 종료 · 알림의 앱 종료 · 자동 종료 공통)
      *  1. 송신 서비스 중지 → 2. Tmap 주행 중지와 SDK 종료(지도·GPS 엔진 해제)
      *  3. 화면과 최근 앱 목록에서 제거 → 4. 잠시 뒤 프로세스까지 종료
+     * @param exitLogMessage 남길 로그 (서비스가 이미 사유를 남긴 알림 종료·자동 종료는 null)
      */
-    private fun exitApp(exitLogMessage: String = EXIT_LOG_USER) {
+    private fun exitApp(exitLogMessage: String? = EXIT_LOG_USER) {
         if (isExitingApp) return
         isExitingApp = true
-        BridgeLog.d(exitLogMessage)
+        exitLogMessage?.let { BridgeLog.d(it) }
         prefs.lastExitRequestedMs = System.currentTimeMillis()
 
         OptechBridgeService.stop(this)
@@ -267,11 +290,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 완전 종료 마지막 단계: 지도 화면까지 모두 정리된 뒤 Tmap SDK 를 해제하고 프로세스를 끝낸다. */
-    private fun finishTmapSdkAndProcess() {
-        try {
-            TmapUISDK.finish()
-        } catch (e: Throwable) {
-            BridgeLog.d("[앱] Tmap SDK 종료 실패: ${e.message}")
+    private fun finishTmapSdkAndProcess(isSdkInitialized: Boolean) {
+        if (isSdkInitialized) {
+            try {
+                TmapUISDK.finish()
+            } catch (e: Throwable) {
+                BridgeLog.d("[앱] Tmap SDK 종료 실패: ${e.message}")
+            }
         }
         // 서비스가 정리될 시간을 준 뒤 프로세스를 끝내 SDK 스레드까지 남지 않게 한다
         Handler(Looper.getMainLooper()).postDelayed({
@@ -312,7 +337,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        openingSettings = false
+        isOpeningOwnScreen = false
         updatePipParams()
         // 설정에서 "앱에서 나갈 때"를 바꾸고 돌아왔을 수 있으므로 버튼 문구를 다시 맞춘다
         updateLeaveButtonText()
@@ -362,8 +387,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openSettings() {
-        openingSettings = true
+        isOpeningOwnScreen = true
         settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
+    }
+
+    /** 다른 앱의 설정 화면을 연다. 자동 PIP 로 바뀌지 않게 표시하고, 사용자 동작이 아님을 알린다 */
+    private fun startOwnScreen(screenIntent: Intent) {
+        isOpeningOwnScreen = true
+        screenIntent.addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+        try {
+            startActivity(screenIntent)
+        } catch (screenError: Exception) {
+            isOpeningOwnScreen = false
+            throw screenError
+        }
     }
 
     /** Tmap App Key 는 설정 화면에서만 입력한다. 키가 없으면 안내 후 설정 화면을 연다. */
@@ -569,16 +606,22 @@ class MainActivity : AppCompatActivity() {
             locationPermissionLevel == LocationPermissionLevel.WHILE_IN_USE
         if (canRequestBackgroundDirectly) {
             try {
+                isOpeningOwnScreen = true
                 backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                 return
             } catch (_: Exception) {
                 // 아래 앱 정보 화면으로
             }
         }
+        openAppDetailsForLocation()
+    }
+
+    /** 앱 정보 화면을 열어 위치 권한을 직접 바꾸게 한다 (돌아오면 onResume 에서 결과 확인) */
+    private fun openAppDetailsForLocation() {
         val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
         try {
             isWaitingLocationSettingResult = true
-            startActivity(appDetailsIntent)
+            startOwnScreen(appDetailsIntent)
             Toast.makeText(this, "권한 → 위치 → '항상 허용'과 '정확한 위치 사용'을 켜 주세요.", Toast.LENGTH_LONG).show()
         } catch (_: Exception) {
             isWaitingLocationSettingResult = false
@@ -607,10 +650,10 @@ class MainActivity : AppCompatActivity() {
         val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
         isWaitingBatterySettingResult = true
         try {
-            startActivity(ignoreOptimizationIntent)
+            startOwnScreen(ignoreOptimizationIntent)
         } catch (_: Exception) {
             try {
-                startActivity(appDetailsIntent)
+                startOwnScreen(appDetailsIntent)
                 Toast.makeText(this, "배터리 → '제한 없음'을 선택해 주세요.", Toast.LENGTH_LONG).show()
             } catch (_: Exception) {
                 isWaitingBatterySettingResult = false
@@ -624,11 +667,15 @@ class MainActivity : AppCompatActivity() {
      * Tmap 안전운행 다시 시작 (설정 "Tmap 데이터가 끊기면 자동 재시작" — 서비스가 요청).
      * 주행을 멈췄다가 TMAP_RESTART_DELAY_MS 뒤 안전운행을 다시 시작한다.
      */
-    private fun restartTmapSafeDrive() {
+    private fun restartTmapSafeDrive(): Boolean {
+        if (isExitingApp || isFinishing || isDestroyed) {
+            BridgeLog.d("[Tmap 재시작] 앱 종료 중이라 다시 시작하지 않음")
+            return false
+        }
         val fragment = navigationFragment
-        if (fragment == null || isExitingApp || isFinishing || isDestroyed) {
+        if (fragment == null) {
             BridgeLog.d("[Tmap 재시작] Tmap 지도 화면이 없어 다시 시작하지 못함")
-            return
+            return false
         }
         try {
             fragment.stopDrive()
@@ -645,6 +692,7 @@ class MainActivity : AppCompatActivity() {
                 BridgeLog.d("[Tmap 재시작] 안전운행 시작 실패: ${e.message}")
             }
         }, TMAP_RESTART_DELAY_MS)
+        return true
     }
 
     /**
@@ -656,7 +704,11 @@ class MainActivity : AppCompatActivity() {
         try {
             val backgroundMapSetting = MapSetting().apply { suspendInBackground = false }
             val isApplied = fragment.setSettings(backgroundMapSetting)
-            BridgeLog.d("[Tmap] 백그라운드 동작 유지 설정 적용=$isApplied")
+            // Tmap 재시작 때마다 같은 결과가 반복 기록되지 않게 결과가 바뀔 때만 남긴다
+            if (lastLoggedBackgroundKeepResult != isApplied) {
+                lastLoggedBackgroundKeepResult = isApplied
+                BridgeLog.d("[Tmap] 백그라운드 동작 유지 설정 적용=$isApplied")
+            }
         } catch (e: Throwable) {
             BridgeLog.d("[Tmap] 백그라운드 동작 유지 설정 실패: ${e.message}")
         }
@@ -666,6 +718,11 @@ class MainActivity : AppCompatActivity() {
         try {
             if (prefs.muteTmapVoice) {
                 TmapUISDK.setVolume(this, 0)
+            } else if (TmapUISDK.getVolume(this) == 0) {
+                // 음소거를 껐는데 SDK 에 저장된 음량이 0 이면(예전에 음소거했던 값) 최대 음량으로 되돌린다
+                val maxTmapVolume = TmapUISDK.getMaxVolume(this)
+                TmapUISDK.setVolume(this, maxTmapVolume)
+                BridgeLog.d("[오디오] Tmap 음성 음소거 해제: 음량 0 → $maxTmapVolume")
             }
         } catch (_: Throwable) {
         }
@@ -674,7 +731,10 @@ class MainActivity : AppCompatActivity() {
         val isMusicVolumeAutoControlEnabled = !prefs.muteTmapVoice
         try {
             TmapUISDK.setMusicVolumeAutoControlEnabled(this, isMusicVolumeAutoControlEnabled)
-            BridgeLog.d("[오디오] Tmap 음성 안내 중 다른 앱 소리 자동 줄이기=$isMusicVolumeAutoControlEnabled")
+            if (lastLoggedMusicVolumeAutoControl != isMusicVolumeAutoControlEnabled) {
+                lastLoggedMusicVolumeAutoControl = isMusicVolumeAutoControlEnabled
+                BridgeLog.d("[오디오] Tmap 음성 안내 중 다른 앱 소리 자동 줄이기=$isMusicVolumeAutoControlEnabled")
+            }
         } catch (e: Throwable) {
             BridgeLog.d("[오디오] 음악 볼륨 자동 조절 설정 실패: ${e.message}")
         }
@@ -716,7 +776,6 @@ class MainActivity : AppCompatActivity() {
             if (isServiceRunning) "백그라운드에서 계속 송신합니다. 알림을 눌러 다시 열 수 있습니다." else "백그라운드로 전환합니다.",
             Toast.LENGTH_SHORT
         ).show()
-        BridgeLog.d("[앱] 백그라운드 전환 버튼 (송신 중=$isServiceRunning)")
         // 앱을 끝내지 않고 홈 화면으로 보낸다 (송신 서비스·Tmap 은 그대로 동작)
         moveTaskToBack(true)
     }
@@ -736,7 +795,7 @@ class MainActivity : AppCompatActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
-            !openingSettings &&
+            !isOpeningOwnScreen &&
             prefs.autoPipOnLeave &&
             BridgeStateStore.uiState.value.isServiceRunning &&
             !isInPictureInPictureMode
@@ -876,9 +935,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        /** 알림의 "앱 종료" 버튼이 MainActivity 로 보내는 동작 */
-        const val ACTION_EXIT_APP = "com.optech.safedrivebridge.action.EXIT_APP"
-
         /** 완전 종료 때 서비스·화면 정리를 기다렸다가 프로세스를 끝낼 시간 */
         private const val PROCESS_KILL_DELAY_MS = 500L
         private const val LEAVE_BUTTON_TEXT_PIP = "PIP 전환"
@@ -886,7 +942,6 @@ class MainActivity : AppCompatActivity() {
         /** Tmap 재시작: 주행 중지 후 안전운행을 다시 시작하기까지 기다리는 시간 */
         private const val TMAP_RESTART_DELAY_MS = 1_500L
         private const val EXIT_LOG_USER = "[앱] 사용자 종료"
-        private const val EXIT_LOG_AUTO = "[앱] 자동 종료 (화면·Tmap 정리)"
 
         private const val ACTION_PIP_TOGGLE = "com.optech.safedrivebridge.action.PIP_TOGGLE"
         private const val ACTION_PIP_EXIT   = "com.optech.safedrivebridge.action.PIP_EXIT"

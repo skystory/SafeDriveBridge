@@ -26,7 +26,7 @@ data class OptechNaviState(
     val isTunnel: Boolean = false,
     /** GPS 신호 없음 (EDC noLocationSignal / gpsState 0) */
     val isGpsLost: Boolean = false,
-    /** 맵매칭 실패 (EDC currentMapMatchStatus != 2) */
+    /** 맵매칭 실패 (EDC currentMapMatchStatus == 0, 수신한 GPS 를 믿을 수 없음) */
     val isMapMatchFailed: Boolean = false
 ) {
     fun toCarrotJson(packetIndex: Int): JsonObject {

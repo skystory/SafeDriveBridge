@@ -3,7 +3,7 @@ package com.optech.safedrivebridge
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 단속카메라와 과속방지턱이 함께 오면 단속카메라가 1차 (OPTECH 수신부는 1차만 감속에 씀) */
+/** OPTECH 수신부는 1차만 감속에 쓰므로, 감속 대상(단속카메라 > 방지턱)이 1차로 가야 한다 */
 class SdiPriorityTest {
     private val speedBump = SdiSlot(type = 22, speedLimit = -1, dist = 80)
     private val fixedCamera = SdiSlot(type = 1, speedLimit = 50, dist = 300)
@@ -35,6 +35,30 @@ class SdiPriorityTest {
         val cameraWithoutLimit = SdiSlot(type = 1, speedLimit = -1, dist = 300)
         assertEquals(speedBump, SdiPriority.prioritizeCameraOverSpeedBump(speedBump, mobileCamera).first)
         assertEquals(speedBump, SdiPriority.prioritizeCameraOverSpeedBump(speedBump, cameraWithoutLimit).first)
+    }
+
+    /** 1차 이동식(7)은 수신부가 지워 버려 2차 방지턱까지 무시되므로, 방지턱을 1차로 올린다 */
+    @Test
+    fun mobileCameraFirstBumpSecond_bumpGoesFirst() {
+        val mobileCamera = SdiSlot(type = 7, speedLimit = 60, dist = 120)
+        val (first, second) = SdiPriority.prioritizeCameraOverSpeedBump(mobileCamera, speedBump)
+        assertEquals(speedBump, first)
+        assertEquals(mobileCamera, second)
+    }
+
+    /** 1차가 비었거나(앱이 뺀 경우) 감속 대상이 아닌 안내면 2차 단속카메라를 1차로 올린다 */
+    @Test
+    fun emptyOrNonDecelerationFirst_cameraGoesFirst() {
+        val schoolZone = SdiSlot(type = 20, speedLimit = 30, dist = 100)
+        assertEquals(fixedCamera, SdiPriority.prioritizeCameraOverSpeedBump(SdiSlot.EMPTY, fixedCamera).first)
+        assertEquals(fixedCamera, SdiPriority.prioritizeCameraOverSpeedBump(schoolZone, fixedCamera).first)
+    }
+
+    @Test
+    fun mobileCameraBoth_staysAsIs() {
+        val firstMobile = SdiSlot(type = 7, speedLimit = 60, dist = 120)
+        val secondMobile = SdiSlot(type = 7, speedLimit = 60, dist = 600)
+        assertEquals(firstMobile, SdiPriority.prioritizeCameraOverSpeedBump(firstMobile, secondMobile).first)
     }
 
     @Test

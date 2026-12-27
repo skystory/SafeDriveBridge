@@ -217,4 +217,40 @@ class RoadLimitStabilizerTest {
         assertEquals(27, TmapDataExtractor.traveledDistanceM(1_000L, 27.8))   // 100km/h, 1초
         assertEquals(55, TmapDataExtractor.traveledDistanceM(5_000L, 27.8))   // 최대 2초까지만
     }
+
+    /** 하락 후보 → 한동안 값 없음 → 하락 후보 한 번: 대기를 처음부터 다시 재서 바로 반영하지 않는다 */
+    @Test
+    fun dropSeparatedByLongInvalidGap_restartsHoldTime() {
+        val stabilizer = stabilizerWithImmediateFirstValue()
+        assertEquals(80, stabilizer.update(80, 0L, noTurnType, noTurnDist, 70.0))
+        assertEquals(80, stabilizer.update(40, 10_000L, noTurnType, noTurnDist, 70.0))
+        for (nowMs in 11_000L..17_000L step 1_000L) {
+            assertEquals(80, stabilizer.update(-1, nowMs, noTurnType, noTurnDist, 70.0))
+        }
+        assertEquals(80, stabilizer.update(40, 17_600L, noTurnType, noTurnDist, 70.0))
+        // 17.6초부터 다시 잰다 (큰 하락 대기 7.5초)
+        assertEquals(80, stabilizer.update(40, 21_000L, noTurnType, noTurnDist, 70.0))
+        assertEquals(40, stabilizer.update(40, 17_600L + RoadLimitStabilizer.BIG_DROP_HOLD_MS, noTurnType, noTurnDist, 70.0))
+    }
+
+    /** 큰 상승 후보 → 값 없음 2초 → 큰 상승 후보 한 번: 바로 반영하지 않는다 */
+    @Test
+    fun bigRiseSeparatedByInvalidGap_restartsHoldTime() {
+        val stabilizer = stabilizerWithImmediateFirstValue()
+        assertEquals(50, stabilizer.update(50, 0L, noTurnType, noTurnDist, 60.0))
+        assertEquals(50, stabilizer.update(90, 10_000L, noTurnType, noTurnDist, 60.0))
+        assertEquals(50, stabilizer.update(-1, 11_000L, noTurnType, noTurnDist, 60.0))
+        assertEquals(50, stabilizer.update(-1, 12_500L, noTurnType, noTurnDist, 60.0))
+        assertEquals(50, stabilizer.update(90, 13_000L, noTurnType, noTurnDist, 60.0))
+    }
+
+    /** 값 없음이 한 번만 끼면(1.5초 미만) 대기를 이어서 잰다 */
+    @Test
+    fun singleInvalidValue_keepsHoldTime() {
+        val stabilizer = stabilizerWithImmediateFirstValue()
+        assertEquals(80, stabilizer.update(80, 0L, noTurnType, noTurnDist, 60.0))
+        assertEquals(80, stabilizer.update(60, 1_000L, noTurnType, noTurnDist, 60.0))
+        assertEquals(80, stabilizer.update(-1, 2_000L, noTurnType, noTurnDist, 60.0))
+        assertEquals(60, stabilizer.update(60, 1_000L + RoadLimitStabilizer.DROP_HOLD_MS, noTurnType, noTurnDist, 60.0))
+    }
 }

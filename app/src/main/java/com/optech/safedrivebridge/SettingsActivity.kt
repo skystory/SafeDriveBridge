@@ -77,13 +77,23 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.btnSaveSettings.setOnClickListener {
             val newKey = binding.etSettingsApiKey.text.toString().trim()
-            if (newKey.isEmpty()) {
-                Toast.makeText(this, "Tmap API App Key를 입력하세요.", Toast.LENGTH_SHORT).show()
+            val newTargetIp = binding.etSettingsTargetIp.text.toString().trim()
+            val keyProblemText = when {
+                newKey.isEmpty()            -> "Tmap API App Key를 입력하세요."
+                !isUsableAppKeyText(newKey) -> "App Key에 쓸 수 없는 글자(한글·공백 등)가 있습니다. 다시 붙여 넣어 주세요."
+                else                        -> null
+            }
+            if (keyProblemText != null) {
+                showInputProblem(keyProblemText, binding.etSettingsApiKey)
+                return@setOnClickListener
+            }
+            if (newTargetIp.isNotEmpty() && !LocalNetworkSockets.isValidIpv4Text(newTargetIp)) {
+                showInputProblem("OPTECH IP는 192.168.0.10 처럼 숫자로 입력하세요. (포트는 넣지 않습니다)", binding.etSettingsTargetIp)
                 return@setOnClickListener
             }
 
             prefs.tmapApiKey = newKey
-            prefs.targetIp = binding.etSettingsTargetIp.text.toString().trim()
+            prefs.targetIp = newTargetIp
             prefs.networkMode = when (binding.rgNetworkMode.checkedRadioButtonId) {
                 R.id.rbNetworkWifi    -> BridgeNetworkMode.WIFI
                 R.id.rbNetworkHotspot -> BridgeNetworkMode.HOTSPOT
@@ -112,6 +122,10 @@ class SettingsActivity : AppCompatActivity() {
             val appKeyToTest = binding.etSettingsApiKey.text.toString().trim()
             if (appKeyToTest.isEmpty()) {
                 showApiKeyStatus("키를 입력해 주세요.", R.color.accent_amber)
+                return@setOnClickListener
+            }
+            if (!isUsableAppKeyText(appKeyToTest)) {
+                showApiKeyStatus("✗ 키에 쓸 수 없는 글자(한글·공백 등)가 있습니다. 다시 붙여 넣어 주세요.", R.color.accent_red)
                 return@setOnClickListener
             }
             binding.btnTestApiKey.isEnabled = false
@@ -178,6 +192,17 @@ class SettingsActivity : AppCompatActivity() {
         binding.layoutSaveBar.visibility = if (isLogTab) View.GONE else View.VISIBLE
         binding.svSettings.scrollTo(0, 0)
     }
+
+    /** 입력 문제 안내: 그 입력칸이 있는 "연결" 탭으로 옮기고 입력칸에 커서를 둔다 */
+    private fun showInputProblem(problemText: String, problemInput: View) {
+        Toast.makeText(this, problemText, Toast.LENGTH_LONG).show()
+        binding.tabSettings.getTabAt(CONNECTION_TAB_INDEX)?.select()
+        problemInput.requestFocus()
+    }
+
+    /** App Key 는 영문·숫자·기호(인쇄 가능한 ASCII)만 (한글·보이지 않는 공백이 섞이면 SDK·연동 테스트가 실패하거나 앱이 죽는다) */
+    private fun isUsableAppKeyText(appKeyText: String): Boolean =
+        appKeyText.all { keyChar -> keyChar in '!'..'~' }
 
     private fun updateTmapKeyIssueLinkVisibility() {
         val isApiKeyEmpty = binding.etSettingsApiKey.text.isNullOrBlank()
@@ -289,5 +314,7 @@ class SettingsActivity : AppCompatActivity() {
     companion object {
         /** Tmap App Key 를 발급받는 곳 (SK open API: 회원가입 → 프로젝트 생성 → TMAP 상품 신청 → Key 확인) */
         private const val TMAP_KEY_ISSUE_URL = "https://openapi.sk.com/"
+        /** App Key·OPTECH IP 입력칸이 있는 탭 */
+        private const val CONNECTION_TAB_INDEX = 0
     }
 }

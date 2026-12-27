@@ -8,7 +8,8 @@ package com.optech.safedrivebridge
  * 따라서
  *  - 같은 Tmap 데이터를 반복 송신하면 거리가 뒤로 되돌아가고(정지), 지나간 카메라 감속이 유지된다.
  *  - 새 Tmap 데이터는 한 번만 보내고, 그 사이는 수신부의 거리 차감에 맡긴다.
- *  - Tmap 데이터가 오래되면 기본값(-1) payload 를 보내 수신부가 즉시 안전정보를 해제하게 한다.
+ *  - Tmap 데이터가 오래되면 기본값(-1) payload 를 보낸다. (수신부는 이를 "안전정보 없음"으로 보고
+ *    남은 거리가 다 되거나 유효 시간(약 10회 루프)이 지나면 해제한다. 오래된 카메라를 다시 보내지 않는 것이 목적)
  */
 class CarrotPayloadSelector(
     private val staleLimitMs: Long = STALE_LIMIT_MS

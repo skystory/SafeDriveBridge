@@ -35,18 +35,27 @@ class TmapDataExtractor {
 
     /** 터널·지하차도에서 도로명이 비어 올 때 대신 쓸 마지막 도로명 */
     private var lastKnownRoadName: String = ""
-    /** 로그용: 마지막으로 기록한 EDC gpsState (-1 = 아직 없음) */
+    /** [상세] 로그용: 마지막으로 기록한 EDC gpsState (-1 = 아직 없음) */
     private var lastLoggedGpsState: Int = -1
-    /** 로그용: 마지막으로 기록한 EDC noLocationSignal (Tmap 이 GPS 신호를 잃었다고 판단했는지, null = 아직 없음) */
-    private var lastLoggedNoLocationSignal: Boolean? = null
-
-    /** 로그용: 방지턱보다 카메라를 앞세우는 중인지 */
-    private var isCameraPrioritized = false
+    /** [위치] 로그: "Tmap GPS 신호 없음"을 기록한 상태인지 */
+    private var isGpsLostLogged = false
+    /** [위치] 로그: GPS 신호 없음이 시작된 시각 / 다시 잡히기 시작한 시각 (0 = 아님) */
+    private var gpsLostSinceMs: Long = 0L
+    private var gpsRecoveredSinceMs: Long = 0L
 
     /** [카메라] 로그: 마지막으로 기록한 1차 안전정보(OPTECH 로 보낸 값). 종류 -1 = 카메라 없음 */
     private var loggedCameraType: Int = -1
     private var loggedCameraSpeedLimit: Int = -1
     private var lastSentCameraDist: Int = -1
+    /** [카메라] 로그: 기록 중인 카메라가 Tmap 2차 정보에서 올라온 것인지 (끝 사유를 2차 기준으로 쓰기 위해) */
+    private var isLoggedCameraFromSecondSlot = false
+    /** [카메라] 로그: 카메라가 사라졌지만 잠깐 끊긴 것일 수 있어 기록을 미룬 "끝" (없으면 null) */
+    private var pendingCameraEnd: PendingCameraEnd? = null
+
+    /** 엔진 RG 데이터(리플렉션) 읽기 실패를 이미 기록했는지 (한 번만) */
+    private var isRgReadFailureLogged = false
+    /** TBT(stGuidePoint) 필드 조회를 이미 했는지 (못 찾은 필드를 매번 다시 찾지 않게) */
+    private var guideFieldLookupDone = false
 
     /** [상세] 안전정보 원본 JSON 은 바뀔 때만 기록하려고 마지막 기록 값을 둔다 */
     private var lastVerboseFirstSdiJson: String? = null
@@ -87,7 +96,7 @@ class TmapDataExtractor {
         // 안전운전(경로 없음)에서는 1(경로 매칭 불가)·3·4(이탈)가 정상적으로 나올 수 있어 0(GPS 신뢰 불가)만 실패로 본다
         val isMapMatchFailed = bundle.readInt("currentMapMatchStatus") == MAP_MATCH_GPS_UNTRUSTED
         logGpsStateChange(gpsState)
-        logNoLocationSignalChange(bundle.readBoolean("noLocationSignal"))
+        logGpsLostChange(isGpsLost, gpsState, bundle.readBoolean("noLocationSignal"), now)
         if (isTunnel || isGpsLost || isMapMatchFailed) {
             lastUnreliableLocationMs = now
         }
@@ -119,7 +128,7 @@ class TmapDataExtractor {
         // 2. 1차 안전정보 (firstSDIInfo)
         val sdiObj = firstSdiRaw
         if (sdiObj != null) {
-            lastSdiJsonStr = if (sdiObj is String) sdiObj else gson.toJson(sdiObj)
+            lastSdiJsonStr = sdiInfoToJson(sdiObj)
             lastSdiUpdateMs = now
         } else if (now - lastSdiUpdateMs > SDI_EXPIRE_MS) {
             lastSdiJsonStr = null
@@ -204,7 +213,7 @@ class TmapDataExtractor {
         // 3. 2차 안전정보 (secondSDIInfo -> nSdiPlus*)
         val sdiPlusObj = bundle.get("secondSDIInfo")
         if (sdiPlusObj != null) {
-            lastSdiPlusJsonStr = if (sdiPlusObj is String) sdiPlusObj else gson.toJson(sdiPlusObj)
+            lastSdiPlusJsonStr = sdiInfoToJson(sdiPlusObj)
             lastSdiPlusUpdateMs = now
         } else if (now - lastSdiPlusUpdateMs > SDI_EXPIRE_MS) {
             lastSdiPlusJsonStr = null
@@ -261,10 +270,9 @@ class TmapDataExtractor {
             }
         }
 
-        // 4. 단속카메라와 과속방지턱이 함께 오면 단속카메라를 1차로 (수신부는 1차만 감속에 씀)
+        // 4. 수신부는 1차만 감속에 쓰므로 감속 대상(단속카메라 > 방지턱)을 1차로 (SdiPriority 참고)
         val firstSdiSlot = SdiSlot(sdiType, sdiSpeedLimit, sdiDist, sdiBlockType, sdiBlockSpeed, sdiBlockDist)
         val (primarySdi, secondarySdi) = SdiPriority.prioritizeCameraOverSpeedBump(firstSdiSlot, secondSdiSlot)
-        logCameraPriorityChange(isSwapped = primarySdi !== firstSdiSlot, camera = primarySdi, speedBump = secondarySdi)
         if (BridgeLog.isVerbose) {
             logVerboseTmapInput(
                 tmapSpeedKph       = tmapSpeedKph,
@@ -285,10 +293,12 @@ class TmapDataExtractor {
         }
         logCameraChange(
             sentSdi             = primarySdi,
+            tmapFirstSdi        = firstSdiSlot,
             isFromSecondSlot    = primarySdi !== firstSdiSlot,
             tmapOriginalSdiType = tmapOriginalSdiType,
             dropReason          = firstSdiDropReason,
-            tmapSpeedKph        = tmapSpeedKph
+            tmapSpeedKph        = tmapSpeedKph,
+            nowMs               = now
         )
 
         return OptechNaviState(
@@ -323,10 +333,13 @@ class TmapDataExtractor {
         lastUnreliableLocationMs = 0L
         lastKnownRoadName = ""
         lastLoggedGpsState = -1
-        lastLoggedNoLocationSignal = null
+        isGpsLostLogged = false
+        gpsLostSinceMs = 0L
+        gpsRecoveredSinceMs = 0L
         roadAreaTagTracker.reset()
         lastSentAreaTag = null
-        isCameraPrioritized = false
+        isLoggedCameraFromSecondSlot = false
+        pendingCameraEnd = null
         loggedCameraType = -1
         loggedCameraSpeedLimit = -1
         lastSentCameraDist = -1
@@ -345,7 +358,8 @@ class TmapDataExtractor {
         if (currentRoadName.isNotEmpty()) lastKnownRoadName = currentRoadName
         val baseRoadName = currentRoadName.ifEmpty { lastKnownRoadName }
         val areaTag = roadAreaTagTracker.update(gpsState, nowMs)
-        val roadNameForOptech = if (areaTag != null) composeRoadName(baseRoadName, areaTag) else baseRoadName
+        // 수신부는 도로명 뒤에 ":..." 를 붙여 쓰므로 도로명 안의 ':' 는 표시 여부와 관계없이 공백으로 바꾼다
+        val roadNameForOptech = if (areaTag != null) composeRoadName(baseRoadName, areaTag) else baseRoadName.replace(':', ' ').trim()
 
         if (areaTag != lastSentAreaTag) {
             if (areaTag != null) {
@@ -419,28 +433,42 @@ class TmapDataExtractor {
     private fun describeSdiSlot(sdiSlot: SdiSlot): String =
         if (sdiSlot.type < 0) "없음" else "${sdiSlot.type}/${sdiSlot.speedLimit}/${sdiSlot.dist}m"
 
+    /** 카메라가 사라졌을 때 바로 기록하지 않고 CAMERA_END_CONFIRM_MS 동안 미뤄 둔 "끝" 기록 */
+    private data class PendingCameraEnd(val endReason: String, val mySpeedText: String, val disappearedAtMs: Long)
+
     /**
-     * OPTECH 로 보내는 1차 안전정보(카메라·방지턱)가 생기거나, 바뀌거나, 없어질 때 기록한다.
+     * OPTECH 로 보내는 1차 안전정보(단속카메라·방지턱)가 생기거나, 바뀌거나, 없어질 때 기록한다.
      * (OPTECH 화면의 카메라 종류·표시 시점이 Tmap 과 다를 때 원인을 찾기 위한 로그. 거리만 줄어드는 건 기록 안 함)
+     *  - 수신부가 감속에 쓰는 종류(CAMERA_LOG_TYPES)만 기록한다. CCTV·교통정보수집 같은 안내는 기록하지 않는다.
+     *  - 카메라가 사라져도 CAMERA_END_CONFIRM_MS 안에 같은 카메라가 다시 오면 이어진 것으로 보고 "끝/시작"을 남기지 않는다.
+     *    (거리 보정으로 잠깐 빠졌다가 Tmap 이 같은 카메라를 다시 보내는 경우 끝·시작이 반복되던 문제)
      */
     private fun logCameraChange(
         sentSdi: SdiSlot,
+        tmapFirstSdi: SdiSlot,
         isFromSecondSlot: Boolean,
         tmapOriginalSdiType: Int,
         dropReason: String?,
-        tmapSpeedKph: Int?
+        tmapSpeedKph: Int?,
+        nowMs: Long
     ) {
         val mySpeedText = tmapSpeedKph?.let { "${it}km/h" } ?: "?"
+        val isLoggableCamera = sentSdi.type in CAMERA_LOG_TYPES
 
-        if (sentSdi.type >= 0) {
+        if (isLoggableCamera) {
             val isSameCamera = sentSdi.type == loggedCameraType && sentSdi.speedLimit == loggedCameraSpeedLimit
             // 같은 종류·제한속도라도 거리가 크게 늘면 다음 카메라로 넘어간 것
             val isNextSameKindCamera = isSameCamera && lastSentCameraDist >= 0 &&
                 sentSdi.dist > lastSentCameraDist + NEXT_CAMERA_DIST_JUMP_M
             if (isSameCamera && !isNextSameKindCamera) {
+                // 미뤄 둔 "끝"이 있었으면 잠깐 끊겼다 이어진 것 → 기록하지 않고 버린다
+                pendingCameraEnd = null
                 lastSentCameraDist = sentSdi.dist
+                isLoggedCameraFromSecondSlot = isFromSecondSlot
                 return
             }
+            // 다른 카메라가 나타났으면 미뤄 둔 "끝"을 먼저 기록한다
+            flushPendingCameraEnd()
 
             val changeLabel = when {
                 loggedCameraType < 0 -> "시작"
@@ -448,7 +476,7 @@ class TmapDataExtractor {
                 else                 -> "바뀜"
             }
             val originText = when {
-                isFromSecondSlot -> "Tmap 2차 정보를 1차로 보냄"
+                isFromSecondSlot -> "Tmap 2차 정보를 1차로 보냄 (Tmap 1차: ${describeLogSlot(tmapFirstSdi)})"
                 tmapOriginalSdiType != sentSdi.type ->
                     "Tmap 원본 종류 $tmapOriginalSdiType(${OptechNaviState.sdiTypeLabel(tmapOriginalSdiType)})를 바꿔 보냄"
                 else -> "Tmap 원본 그대로"
@@ -458,65 +486,97 @@ class TmapDataExtractor {
                 "[카메라] $changeLabel: 종류 ${sentSdi.type}(${OptechNaviState.sdiTypeLabel(sentSdi.type)}) · " +
                     "${sentSdi.speedLimit}km/h · ${sentSdi.dist}m$sectionText | $originText | 내 속도 $mySpeedText"
             )
-            if (!isFromSecondSlot) {
+            // 상세 로그를 켰으면 [상세][Tmap] 원본 JSON 이 이미 남으므로 여기서는 생략
+            if (!isFromSecondSlot && !BridgeLog.isVerbose) {
                 lastSdiJsonStr?.let { BridgeLog.d("[카메라] Tmap 원본: ${it.take(CAMERA_RAW_LOG_MAX_LENGTH)}") }
             }
             loggedCameraType = sentSdi.type
             loggedCameraSpeedLimit = sentSdi.speedLimit
             lastSentCameraDist = sentSdi.dist
+            isLoggedCameraFromSecondSlot = isFromSecondSlot
             return
         }
 
-        if (loggedCameraType < 0) return
-        val endReason = when {
-            dropReason != null           -> dropReason
-            lastSdiJsonStr == null       -> "Tmap 안전정보가 ${SDI_EXPIRE_MS / 1000}초 넘게 안 옴"
-            lastSentCameraDist in 0..PASSED_CAMERA_DIST_M -> "통과"
-            else                         -> "Tmap 이 안전정보를 해제함"
+        // 카메라 없음: 미뤄 둔 "끝"이 있으면 충분히 지났을 때 기록
+        val waitingCameraEnd = pendingCameraEnd
+        if (waitingCameraEnd != null) {
+            if (nowMs - waitingCameraEnd.disappearedAtMs >= CAMERA_END_CONFIRM_MS) flushPendingCameraEnd()
+            return
         }
+        if (loggedCameraType < 0) return
+        val endReason = if (isLoggedCameraFromSecondSlot) {
+            when {
+                lastSdiPlusJsonStr == null -> "Tmap 2차 안전정보가 ${SDI_EXPIRE_MS / 1000}초 넘게 안 옴"
+                lastSentCameraDist in 0..PASSED_CAMERA_DIST_M -> "통과"
+                else -> "Tmap 이 2차 안전정보를 해제함"
+            }
+        } else {
+            when {
+                dropReason != null           -> dropReason
+                lastSdiJsonStr == null       -> "Tmap 안전정보가 ${SDI_EXPIRE_MS / 1000}초 넘게 안 옴"
+                lastSentCameraDist in 0..PASSED_CAMERA_DIST_M -> "통과"
+                else                         -> "Tmap 이 안전정보를 해제함"
+            }
+        }
+        pendingCameraEnd = PendingCameraEnd(endReason, mySpeedText, nowMs)
+    }
+
+    /** 미뤄 둔 [카메라] 끝 기록을 남기고 기록 상태를 비운다 */
+    private fun flushPendingCameraEnd() {
+        val cameraEnd = pendingCameraEnd ?: return
+        pendingCameraEnd = null
+        if (loggedCameraType < 0) return
         BridgeLog.d(
             "[카메라] 끝: 종류 $loggedCameraType(${OptechNaviState.sdiTypeLabel(loggedCameraType)}) · " +
-                "마지막 거리 ${lastSentCameraDist}m · 사유: $endReason | 내 속도 $mySpeedText"
+                "마지막 거리 ${lastSentCameraDist}m · 사유: ${cameraEnd.endReason} | 내 속도 ${cameraEnd.mySpeedText}"
         )
         loggedCameraType = -1
         loggedCameraSpeedLimit = -1
         lastSentCameraDist = -1
+        isLoggedCameraFromSecondSlot = false
     }
 
-    /** 방지턱 대신 단속카메라를 1차로 보내기 시작하거나 끝날 때만 기록 */
-    private fun logCameraPriorityChange(isSwapped: Boolean, camera: SdiSlot, speedBump: SdiSlot) {
-        if (isSwapped == isCameraPrioritized) return
-        isCameraPrioritized = isSwapped
-        if (isSwapped) {
-            BridgeLog.d("[안전정보] 단속카메라 우선: 카메라(종류 ${camera.type}, ${camera.speedLimit}km/h, ${camera.dist}m)를 " +
-                "방지턱(${speedBump.dist}m)보다 먼저 보냄")
-        } else {
-            BridgeLog.d("[안전정보] 단속카메라 우선 끝")
-        }
-    }
+    /** [카메라] 로그용 안전정보 한 칸 설명: "종류(이름)/제한속도/거리m" 또는 "없음" */
+    private fun describeLogSlot(sdiSlot: SdiSlot): String =
+        if (sdiSlot.type < 0) "없음"
+        else "${sdiSlot.type}(${OptechNaviState.sdiTypeLabel(sdiSlot.type)})/${sdiSlot.speedLimit}/${sdiSlot.dist}m"
 
     /**
-     * gpsState 변화 기록. 1(약함) ↔ 2(양호)는 실내·도심에서 몇 초마다 바뀌어 기록하지 않고,
-     * 0(신호 없음)·3(터널)·4(지하차도)로 들어가거나 나올 때만 남긴다.
-     */
-    /**
-     * Tmap 이 GPS 신호를 잃었다고 판단한 시점 / 다시 잡은 시점 기록 (EDC noLocationSignal 변화만).
+     * Tmap 이 GPS 신호를 잃었다고 판단한 시점 / 다시 잡은 시점 기록.
+     * (EDC noLocationSignal 또는 gpsState 0 — 둘이 함께 와도 한 줄만 남긴다)
+     *  - 다시 잡힘은 GPS_RECOVER_CONFIRM_MS 동안 이어져야 기록한다. 0 ↔ 1 이 몇 초마다 바뀌어도 줄이 늘지 않게.
      * 끊김 감시 로그([상세][감시])와 함께 보면 폰 GPS 문제인지 Tmap 판단인지 구분할 수 있다.
      */
-    private fun logNoLocationSignalChange(isNoLocationSignal: Boolean?) {
-        if (isNoLocationSignal == null || isNoLocationSignal == lastLoggedNoLocationSignal) return
-        val isFirstValue = lastLoggedNoLocationSignal == null
-        lastLoggedNoLocationSignal = isNoLocationSignal
-        if (isFirstValue && !isNoLocationSignal) return   // 시작 시 정상이면 기록 안 함
-        BridgeLog.d(if (isNoLocationSignal) "[위치] Tmap: GPS 신호 없음" else "[위치] Tmap: GPS 신호 다시 잡힘")
+    private fun logGpsLostChange(isGpsLost: Boolean, gpsState: Int?, noLocationSignal: Boolean?, nowMs: Long) {
+        if (isGpsLost) {
+            gpsRecoveredSinceMs = 0L
+            if (isGpsLostLogged) return
+            isGpsLostLogged = true
+            gpsLostSinceMs = nowMs
+            BridgeLog.d("[위치] Tmap: GPS 신호 없음 (gpsState=${gpsState ?: "?"}, noLocationSignal=${noLocationSignal ?: "?"})")
+            return
+        }
+        if (!isGpsLostLogged) return
+        if (gpsRecoveredSinceMs == 0L) gpsRecoveredSinceMs = nowMs
+        if (nowMs - gpsRecoveredSinceMs < GPS_RECOVER_CONFIRM_MS) return
+        val lostSeconds = (gpsRecoveredSinceMs - gpsLostSinceMs) / 1000
+        BridgeLog.d("[위치] Tmap: GPS 신호 다시 잡힘 (약 ${lostSeconds}초 끊김, gpsState=${gpsState ?: "?"})")
+        isGpsLostLogged = false
+        gpsLostSinceMs = 0L
+        gpsRecoveredSinceMs = 0L
     }
 
+    /**
+     * [상세] gpsState 변화 기록. 1(약함) ↔ 2(양호)는 실내·도심에서 몇 초마다 바뀌어 기록하지 않고,
+     * 0(신호 없음)·3(터널)·4(지하차도)로 들어가거나 나올 때만 남긴다.
+     * (일반 로그에는 GPS 끊김은 [위치], 터널·지하차도는 [도로명] 로그가 같은 사건을 한 줄로 남긴다)
+     */
     private fun logGpsStateChange(gpsState: Int?) {
         val gpsStateValue = gpsState ?: -1
         if (gpsStateValue == lastLoggedGpsState) return
         val isNotableChange = gpsStateValue in NOTABLE_GPS_STATES || lastLoggedGpsState in NOTABLE_GPS_STATES
         if (lastLoggedGpsState != -1 && isNotableChange) {
-            BridgeLog.d("[위치] gpsState $lastLoggedGpsState -> $gpsStateValue (${gpsStateLabel(gpsStateValue)})")
+            BridgeLog.v("[상세][위치] gpsState $lastLoggedGpsState -> $gpsStateValue (${gpsStateLabel(gpsStateValue)})")
         }
         lastLoggedGpsState = gpsStateValue
     }
@@ -527,25 +587,54 @@ class TmapDataExtractor {
 
     private fun Bundle.readString(key: String): String = (get(key) as? String)?.trim().orEmpty()
 
+    /**
+     * [제한속도] 로그. 보류는 시작·취소될 때 한 줄씩만 남긴다.
+     * (보류 중 후보 값이 60 ↔ 70 처럼 바뀌는 것은 같은 보류라서 상세 로그로만 남긴다)
+     */
     private fun logRoadLimitDecision(candidateLimit: Int, previousLimit: Int, confirmedLimit: Int) {
-        if (confirmedLimit != previousLimit) {
+        val isLimitChanged = confirmedLimit != previousLimit
+        if (isLimitChanged) {
             BridgeLog.d("[제한속도] 반영 $previousLimit -> $confirmedLimit (후보=$candidateLimit)")
         }
         val pendingLimit = roadLimitStabilizer.pendingLimit
         if (pendingLimit != lastLoggedPendingLimit) {
-            if (pendingLimit > 0) {
-                BridgeLog.d("[제한속도] 하락 보류 시작: 현재=$confirmedLimit 후보=$pendingLimit (분기점 오매칭 방지)")
+            when {
+                lastLoggedPendingLimit < 0 ->
+                    BridgeLog.d("[제한속도] 하락 보류 시작: 현재=$confirmedLimit 후보=$pendingLimit (분기점 오매칭 방지)")
+                pendingLimit < 0 && !isLimitChanged ->
+                    BridgeLog.d("[제한속도] 하락 보류 취소: 후보 $lastLoggedPendingLimit 무시, 현재=$confirmedLimit 유지")
+                pendingLimit > 0 ->
+                    BridgeLog.v("[상세][제한속도] 하락 보류 후보 바뀜: $lastLoggedPendingLimit -> $pendingLimit")
             }
             lastLoggedPendingLimit = pendingLimit
         }
         val pendingRiseLimit = roadLimitStabilizer.pendingRiseLimit
         if (pendingRiseLimit != lastLoggedPendingRiseLimit) {
-            if (pendingRiseLimit > 0 && confirmedLimit < 0) {
-                BridgeLog.d("[제한속도] 처음 값 확인 중: 후보=$pendingRiseLimit (확인 전까지 표시·전송 안 함)")
-            } else if (pendingRiseLimit > 0) {
-                BridgeLog.d("[제한속도] 큰 상승 보류 시작: 현재=$confirmedLimit 후보=$pendingRiseLimit (옆 도로·고가 오매칭 방지)")
+            when {
+                lastLoggedPendingRiseLimit < 0 && confirmedLimit < 0 ->
+                    BridgeLog.d("[제한속도] 처음 값 확인 중: 후보=$pendingRiseLimit (확인 전까지 표시·전송 안 함)")
+                lastLoggedPendingRiseLimit < 0 ->
+                    BridgeLog.d("[제한속도] 큰 상승 보류 시작: 현재=$confirmedLimit 후보=$pendingRiseLimit (옆 도로·고가 오매칭 방지)")
+                pendingRiseLimit < 0 && !isLimitChanged ->
+                    BridgeLog.d("[제한속도] 상승 보류 취소: 후보 $lastLoggedPendingRiseLimit 무시, 현재=$confirmedLimit 유지")
+                pendingRiseLimit > 0 ->
+                    BridgeLog.v("[상세][제한속도] 상승 보류 후보 바뀜: $lastLoggedPendingRiseLimit -> $pendingRiseLimit")
             }
             lastLoggedPendingRiseLimit = pendingRiseLimit
+        }
+    }
+
+    /**
+     * Tmap 안전정보 객체 → JSON 문자열. 변환에 실패해도 앱이 죽지 않게 null 로 둔다.
+     * (SDK 가 바뀌어 Gson 이 다루지 못하는 객체가 오는 경우 대비)
+     */
+    private fun sdiInfoToJson(sdiInfo: Any): String? {
+        if (sdiInfo is String) return sdiInfo
+        return try {
+            gson.toJson(sdiInfo)
+        } catch (e: Throwable) {
+            BridgeLog.d("[EDC] 안전정보 변환 실패: ${e.javaClass.simpleName} ${e.message.orEmpty()}")
+            null
         }
     }
 
@@ -600,11 +689,13 @@ class TmapDataExtractor {
             var tbtDist = -1
             val guidePoint = rgDataGuidePointField?.get(rgData)
             if (guidePoint != null) {
-                if (guideTurnTypeField == null) {
+                if (!guideFieldLookupDone) {
+                    guideFieldLookupDone = true
                     guideTurnTypeField = findField(guidePoint.javaClass, "nTBTTurnType")
-                }
-                if (guideDistField == null) {
                     guideDistField = findField(guidePoint.javaClass, "nTBTDist")
+                    if (guideTurnTypeField == null || guideDistField == null) {
+                        BridgeLog.d("[RG] TBT 필드 확인: nTBTTurnType=${guideTurnTypeField != null}, nTBTDist=${guideDistField != null}")
+                    }
                 }
                 val rawTurn = guideTurnTypeField?.get(guidePoint)
                 val turnVal = when (rawTurn) {
@@ -626,7 +717,12 @@ class TmapDataExtractor {
                 tbtDist = tbtDist,
                 roadName = roadName
             )
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            // SDK 가 바뀌어 클래스·메서드·필드를 못 찾는 경우: 제한속도·TBT·도로명이 비게 되므로 원인을 한 번 남긴다
+            if (!isRgReadFailureLogged) {
+                isRgReadFailureLogged = true
+                BridgeLog.d("[RG] Tmap 엔진 데이터 읽기 실패: ${e.javaClass.simpleName} ${e.message.orEmpty()}")
+            }
             EngineRgSnapshot()
         }
     }
@@ -679,6 +775,13 @@ class TmapDataExtractor {
         private const val PASSED_CAMERA_DIST_M = 80
         /** [카메라] 로그: Tmap 원본(JSON)은 이 길이까지만 남긴다 */
         private const val CAMERA_RAW_LOG_MAX_LENGTH = 400
+        /** [카메라] 로그: 카메라가 사라진 뒤 이 시간 안에 같은 카메라가 다시 오면 이어진 것으로 본다 */
+        private const val CAMERA_END_CONFIRM_MS = 2_000L
+        /** [카메라] 로그를 남길 종류: 단속카메라(0,1,2,3,4,8)·이동식(7)·과속방지턱(22) */
+        private val CAMERA_LOG_TYPES = setOf(0, 1, 2, 3, 4, 7, 8, 22)
+
+        /** [위치] 로그: GPS 가 다시 잡힌 상태가 이만큼 이어져야 "다시 잡힘"으로 기록 */
+        private const val GPS_RECOVER_CONFIRM_MS = 3_000L
 
         /** 터널·GPS 끊김 복귀 후에도 제한속도 하락을 보류하는 시간 (RusiWay GpsLossState 와 같은 10초) */
         private const val LOCATION_RECOVERY_HOLD_MS = 10_000L
@@ -687,7 +790,7 @@ class TmapDataExtractor {
         private const val GPS_STATE_NO_SIGNAL = 0
         private const val GPS_STATE_TUNNEL = 3
         private const val GPS_STATE_UNDERPASS = 4
-        /** 로그로 남길 gpsState (신호 없음·터널·지하차도) */
+        /** [상세] 로그로 남길 gpsState (신호 없음·터널·지하차도) */
         private val NOTABLE_GPS_STATES = setOf(GPS_STATE_NO_SIGNAL, GPS_STATE_TUNNEL, GPS_STATE_UNDERPASS)
         private const val TUNNEL_TAG = "[터널]"
         private const val UNDERPASS_TAG = "[지하차도]"
@@ -724,7 +827,7 @@ class TmapDataExtractor {
         private val SECTION_CAMERA_TYPES = setOf(2, 3, 4)
 
         /**
-         * 후면 단속 카메라 → OPTECH 수신부가 감속에 쓰는 타입(0,1,2,3,4,7,8)으로 변환.
+         * 후면 단속 카메라 → OPTECH 수신부가 감속에 쓰는 타입(0,1,2,3,4,8)으로 변환.
          * 75 후면 과속 → 1 고정식, 76 후면 신호과속 → 0 신호과속,
          * 86/88 후면 (신호과속)구간단속 시점 → 2 구간 시작, 87/89 종점 → 3 구간 끝
          */

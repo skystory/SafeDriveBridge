@@ -15,25 +15,38 @@ data class SdiSlot(
 }
 
 /**
- * 단속카메라와 과속방지턱이 함께 오면 단속카메라를 1차로 보낸다.
- *
- * OPTECH 수신부(road_speed_limiter.py)는 1차(nSdiType)가 단속카메라면 카메라로 감속하고,
- * 1차가 방지턱이면 방지턱으로 감속하며 2차(nSdiPlus)의 카메라는 보지 않는다.
- * Tmap 은 가까운 것을 1차로 주므로, 방지턱 뒤에 카메라가 있으면 카메라 감속이 빠진다.
- * → 1차가 방지턱이고 2차가 단속카메라면 둘을 바꾼다. (수신부는 카메라가 1차일 때 방지턱을 무시함)
+ * OPTECH 수신부(road_speed_limiter.py)는 1차(nSdiType)만 보고 감속한다.
+ *  - 1차가 단속카메라(0,1,2,3,4,8 + 제한속도)면 카메라로 감속하고 2차는 보지 않는다.
+ *  - 1차가 이동식(7)이면 카메라 분기로 들어간 뒤 값을 지워 버려서, 2차의 방지턱·카메라까지 무시된다.
+ *  - 1차가 방지턱(22)이면 방지턱으로 감속하고 2차 카메라는 보지 않는다.
+ * Tmap 은 가까운 것을 1차로 주므로 위 경우 뒤에 있는 감속 대상이 빠진다. 그래서
+ *  1. 1차가 방지턱이고 2차가 단속카메라 → 둘을 바꾼다. (카메라 우선)
+ *  2. 1차가 감속 대상이 아니고(없음·이동식·기타 안내) 2차가 단속카메라나 방지턱 → 둘을 바꾼다.
  */
 object SdiPriority {
     const val SDI_TYPE_SPEED_BUMP = 22
 
-    /** 수신부가 감속에 쓰는 단속카메라 종류 (7 이동식은 수신부가 무시해서 뺀다) */
+    /** 수신부가 감속에 쓰는 단속카메라 종류 (7 이동식은 수신부가 지워 버려서 뺀다) */
     private val ENFORCEMENT_CAMERA_TYPES = setOf(0, 1, 2, 3, 4, 8)
 
     fun isEnforcementCamera(slot: SdiSlot): Boolean =
         slot.type in ENFORCEMENT_CAMERA_TYPES && slot.speedLimit > 0 && slot.dist > 0
 
+    /** 거리를 아는 과속방지턱 (수신부가 35km/h 감속에 씀) */
+    fun isKnownDistanceSpeedBump(slot: SdiSlot): Boolean =
+        slot.type == SDI_TYPE_SPEED_BUMP && slot.dist > 0
+
+    /** 수신부가 1차로 받았을 때 실제로 감속하는 안전정보인지 */
+    fun isDecelerationTarget(slot: SdiSlot): Boolean =
+        isEnforcementCamera(slot) || isKnownDistanceSpeedBump(slot)
+
     /** @return (1차, 2차) */
     fun prioritizeCameraOverSpeedBump(first: SdiSlot, second: SdiSlot): Pair<SdiSlot, SdiSlot> {
-        val shouldSwap = first.type == SDI_TYPE_SPEED_BUMP && isEnforcementCamera(second)
+        val shouldSwap = when {
+            isEnforcementCamera(first)      -> false
+            isKnownDistanceSpeedBump(first) -> isEnforcementCamera(second)
+            else                            -> isDecelerationTarget(second)
+        }
         return if (shouldSwap) second to first else first to second
     }
 }

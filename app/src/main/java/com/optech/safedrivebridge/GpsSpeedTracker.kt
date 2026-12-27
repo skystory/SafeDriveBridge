@@ -5,6 +5,7 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 
@@ -24,13 +25,27 @@ class GpsSpeedTracker(context: Context) {
     @Volatile private var latestAnyFixElapsedMs: Long = 0L
     @Volatile private var latestFixAccuracyM: Float? = null
 
-    private val gpsLocationListener = LocationListener { location: Location ->
-        latestAnyFixElapsedMs = location.elapsedRealtimeNanos / 1_000_000L
-        latestFixAccuracyM = if (location.hasAccuracy()) location.accuracy else null
-        if (location.hasSpeed()) {
-            latestSpeedMps = location.speed.toDouble()
-            latestFixElapsedMs = location.elapsedRealtimeNanos / 1_000_000L
+    /**
+     * 람다(LocationListener { })로 만들면 안 된다: 안드로이드 8~10 에는 onProviderEnabled/Disabled·onStatusChanged 의
+     * 기본 구현이 없어, 위치(GPS)를 끄는 순간 시스템이 그 메서드를 부르다 앱이 죽는다 (AbstractMethodError).
+     * 그래서 네 메서드를 모두 직접 구현한다.
+     */
+    private val gpsLocationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            latestAnyFixElapsedMs = location.elapsedRealtimeNanos / 1_000_000L
+            latestFixAccuracyM = if (location.hasAccuracy()) location.accuracy else null
+            if (location.hasSpeed()) {
+                latestSpeedMps = location.speed.toDouble()
+                latestFixElapsedMs = location.elapsedRealtimeNanos / 1_000_000L
+            }
         }
+
+        override fun onProviderEnabled(provider: String) = Unit
+
+        override fun onProviderDisabled(provider: String) = Unit
+
+        @Deprecated("안드로이드 10 이하 호환용 (Q 부터 호출되지 않음)")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
     }
 
     @SuppressLint("MissingPermission")
@@ -43,8 +58,9 @@ class GpsSpeedTracker(context: Context) {
                 gpsLocationListener,
                 Looper.getMainLooper()
             )
-        } catch (_: Exception) {
-            // 권한 없음/GPS 없음: 속도 보정 없이 동작
+        } catch (e: Exception) {
+            // 권한 없음/GPS 없음: 속도 보정 없이 동작 (끊김 감시의 "폰 GPS 끊김" 원인을 알 수 있게 남긴다)
+            BridgeLog.d("[위치] 폰 GPS 수신 시작 실패: ${e.javaClass.simpleName} ${e.message.orEmpty()}")
         }
     }
 
