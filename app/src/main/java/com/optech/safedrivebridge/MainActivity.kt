@@ -51,6 +51,10 @@ class MainActivity : AppCompatActivity() {
     private var isExitingApp = false
     /** 배터리 "제한 없음" 설정 화면을 열어 둔 상태 (돌아오면 결과 확인) */
     private var isWaitingBatterySettingResult = false
+    /** 위치 권한 설정 화면(앱 정보)을 열어 둔 상태 (돌아오면 결과 확인) */
+    private var isWaitingLocationSettingResult = false
+    /** 시작 시 확인에서 배터리 다음에 할 일 (위치 확인). 한 번만 실행 */
+    private var pendingStartupSettingCheck: (() -> Unit)? = null
     private lateinit var appUpdateManager: AppUpdateManager
 
     /** PIP 버튼 아이콘(시작/중지)을 서비스 상태가 바뀔 때만 다시 만들기 위한 마지막 반영 상태 */
@@ -76,6 +80,14 @@ class MainActivity : AppCompatActivity() {
         } else {
             Toast.makeText(this, "위치 권한이 있어야 Tmap 안전정보를 받을 수 있습니다.", Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** 위치 "항상 허용" 요청 (안드로이드 10: 선택 창, 11 이상: 위치 권한 설정 화면으로 이동) */
+    private val backgroundLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        reportLocationSettingResult()
+        continueStartupSettingChecks()
     }
 
     private val settingsLauncher = registerForActivityResult(
@@ -132,7 +144,8 @@ class MainActivity : AppCompatActivity() {
         appUpdateManager = AppUpdateManager(this, prefs)
         if (savedInstanceState == null) appUpdateManager.checkOnLaunch()
 
-        // 배터리 사용이 "제한 없음"이 아니면 시작할 때마다 안내 (백그라운드에서 Tmap·GPS 가 멈추는 원인)
+        // 시작할 때마다 배터리 "제한 없음"·위치 "항상 허용"을 차례로 확인하고, 아니면 안내
+        // (둘 다 백그라운드에서 Tmap 안전정보·GPS 가 멈추는 원인)
         if (savedInstanceState == null) checkBatteryUnrestrictedOnLaunch()
 
         if (prefs.tmapApiKey.isEmpty()) {
@@ -311,6 +324,12 @@ class MainActivity : AppCompatActivity() {
                 if (isUnrestricted) "배터리 사용이 '제한 없음'으로 설정되었습니다." else "아직 '제한 없음'이 아닙니다. 다음 실행 때 다시 안내합니다.",
                 Toast.LENGTH_SHORT
             ).show()
+            continueStartupSettingChecks()
+        }
+        // 위치 권한 설정 화면에 다녀왔으면 결과를 확인한다
+        if (isWaitingLocationSettingResult) {
+            isWaitingLocationSettingResult = false
+            reportLocationSettingResult()
         }
         // 설치 권한을 허용하러 설정에 다녀왔으면 업데이트 설치를 이어간다
         if (::appUpdateManager.isInitialized) appUpdateManager.resumePendingInstall()
@@ -455,7 +474,11 @@ class MainActivity : AppCompatActivity() {
     private fun checkBatteryUnrestrictedOnLaunch() {
         val isUnrestricted = isBatteryUnrestricted()
         BridgeLog.d("[배터리] 시작 시 확인: 제한 없음=$isUnrestricted")
-        if (isUnrestricted) return
+        pendingStartupSettingCheck = { checkLocationAlwaysOnLaunch() }
+        if (isUnrestricted) {
+            continueStartupSettingChecks()
+            return
+        }
 
         AlertDialog.Builder(this)
             .setTitle("배터리 사용을 '제한 없음'으로 설정해 주세요")
@@ -465,8 +488,112 @@ class MainActivity : AppCompatActivity() {
                     "'설정 열기'를 누른 뒤 '허용' 또는 '제한 없음'을 선택해 주세요."
             )
             .setPositiveButton("설정 열기") { _, _ -> openBatteryUnrestrictedSetting() }
-            .setNegativeButton("나중에", null)
+            .setNegativeButton("나중에") { _, _ -> continueStartupSettingChecks() }
+            .setCancelable(false)
             .show()
+    }
+
+    /** 시작 시 확인의 다음 단계 실행 (배터리 → 위치). 이미 실행했으면 아무것도 하지 않음 */
+    private fun continueStartupSettingChecks() {
+        val nextStartupSettingCheck = pendingStartupSettingCheck ?: return
+        pendingStartupSettingCheck = null
+        if (isFinishing || isDestroyed) return
+        nextStartupSettingCheck()
+    }
+
+    /** 위치 권한 단계 */
+    private enum class LocationPermissionLevel(val label: String) {
+        DENIED("허용 안 함"),
+        APPROXIMATE_ONLY("대략적인 위치만"),
+        WHILE_IN_USE("앱 사용 중에만 허용"),
+        ALWAYS("항상 허용")
+    }
+
+    private fun isPermissionGranted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun currentLocationPermissionLevel(): LocationPermissionLevel {
+        val isFineGranted = isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)
+        val isCoarseGranted = isPermissionGranted(Manifest.permission.ACCESS_COARSE_LOCATION)
+        // 안드로이드 9 이하는 "항상 허용"이 따로 없다 (위치 권한 = 항상)
+        val isBackgroundGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            isPermissionGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        return when {
+            !isFineGranted && !isCoarseGranted -> LocationPermissionLevel.DENIED
+            !isFineGranted                     -> LocationPermissionLevel.APPROXIMATE_ONLY
+            !isBackgroundGranted               -> LocationPermissionLevel.WHILE_IN_USE
+            else                               -> LocationPermissionLevel.ALWAYS
+        }
+    }
+
+    /**
+     * 시작할 때마다 위치 권한이 "항상 허용"(+ 정확한 위치)인지 확인하고, 아니면 설정하라고 안내한다.
+     * (앱 사용 중에만 허용이면 백그라운드·PIP 에서 위치가 끊겨 Tmap 안전정보가 멈출 수 있다)
+     * 아직 위치 권한을 한 번도 허용하지 않았으면 여기서는 안내하지 않는다 (시작할 때 권한 요청 창이 따로 뜬다).
+     */
+    private fun checkLocationAlwaysOnLaunch() {
+        val locationPermissionLevel = currentLocationPermissionLevel()
+        BridgeLog.d("[위치] 시작 시 확인: 권한=${locationPermissionLevel.label}")
+        if (locationPermissionLevel == LocationPermissionLevel.ALWAYS ||
+            locationPermissionLevel == LocationPermissionLevel.DENIED
+        ) return
+
+        val currentStateText = if (locationPermissionLevel == LocationPermissionLevel.APPROXIMATE_ONLY) {
+            "지금은 '대략적인 위치'만 허용되어 있어 카메라 거리와 제한속도가 정확하지 않을 수 있습니다."
+        } else {
+            "지금은 '앱 사용 중에만 허용'이라 백그라운드나 PIP 일 때 위치가 끊겨 Tmap 안전정보가 멈출 수 있습니다."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("위치 권한을 '항상 허용'으로 설정해 주세요")
+            .setMessage(
+                "$currentStateText\n\n" +
+                    "'설정 열기'를 누른 뒤 '항상 허용'을 선택하고 '정확한 위치 사용'을 켜 주세요."
+            )
+            .setPositiveButton("설정 열기") { _, _ -> openLocationAlwaysSetting(locationPermissionLevel) }
+            .setNegativeButton("나중에", null)
+            .setCancelable(false)
+            .show()
+    }
+
+    /**
+     * 위치 "항상 허용" 설정 열기.
+     *  - 앱 사용 중에만 허용 상태: 시스템 요청으로 바로 위치 권한 화면(안드로이드 10 은 선택 창)을 연다.
+     *  - 대략적인 위치만: 앱 정보 화면을 열어 직접 바꾸게 한다.
+     */
+    private fun openLocationAlwaysSetting(locationPermissionLevel: LocationPermissionLevel) {
+        val canRequestBackgroundDirectly = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            locationPermissionLevel == LocationPermissionLevel.WHILE_IN_USE
+        if (canRequestBackgroundDirectly) {
+            try {
+                backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                return
+            } catch (_: Exception) {
+                // 아래 앱 정보 화면으로
+            }
+        }
+        val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        try {
+            isWaitingLocationSettingResult = true
+            startActivity(appDetailsIntent)
+            Toast.makeText(this, "권한 → 위치 → '항상 허용'과 '정확한 위치 사용'을 켜 주세요.", Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            isWaitingLocationSettingResult = false
+            Toast.makeText(this, "설정 화면을 열 수 없습니다. 앱 정보 → 권한 → 위치에서 직접 설정해 주세요.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun reportLocationSettingResult() {
+        val locationPermissionLevel = currentLocationPermissionLevel()
+        BridgeLog.d("[위치] 설정 후 확인: 권한=${locationPermissionLevel.label}")
+        Toast.makeText(
+            this,
+            if (locationPermissionLevel == LocationPermissionLevel.ALWAYS) {
+                "위치 권한이 '항상 허용'으로 설정되었습니다."
+            } else {
+                "아직 '${locationPermissionLevel.label}' 상태입니다. 다음 실행 때 다시 안내합니다."
+            },
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     /** 배터리 최적화 제외 요청 창을 연다. 안 되면 앱 정보 화면(배터리 메뉴가 있는 곳)을 연다 */
@@ -484,6 +611,7 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 isWaitingBatterySettingResult = false
                 Toast.makeText(this, "설정 화면을 열 수 없습니다. 앱 정보 → 배터리에서 직접 설정해 주세요.", Toast.LENGTH_LONG).show()
+                continueStartupSettingChecks()
             }
         }
     }
@@ -537,8 +665,15 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (_: Throwable) {
         }
-        // 볼륨 0 이어도 SDK 가 안내 때마다 다른 앱 소리를 줄이므로(덕킹) 음소거 중에는 이를 막는다
-        TmapVoiceDuckingGuard.apply(this, prefs.muteTmapVoice)
+        // 볼륨 0 이어도 SDK 가 안내 때마다 다른 앱(음악·유튜브) 소리를 줄이므로, 음소거 중에는 자동 조절을 끈다.
+        // (TMapUISDK 1.0.0.0166 공식 API. 음소거가 아니면 SDK 기본값인 켜짐으로 둔다)
+        val isMusicVolumeAutoControlEnabled = !prefs.muteTmapVoice
+        try {
+            TmapUISDK.setMusicVolumeAutoControlEnabled(this, isMusicVolumeAutoControlEnabled)
+            BridgeLog.d("[오디오] Tmap 음성 안내 중 다른 앱 소리 자동 줄이기=$isMusicVolumeAutoControlEnabled")
+        } catch (e: Throwable) {
+            BridgeLog.d("[오디오] 음악 볼륨 자동 조절 설정 실패: ${e.message}")
+        }
     }
 
     private fun buildPipParams(): PictureInPictureParams {

@@ -37,6 +37,8 @@ class TmapDataExtractor {
     private var lastKnownRoadName: String = ""
     /** 로그용: 마지막으로 기록한 EDC gpsState (-1 = 아직 없음) */
     private var lastLoggedGpsState: Int = -1
+    /** 로그용: 마지막으로 기록한 EDC noLocationSignal (Tmap 이 GPS 신호를 잃었다고 판단했는지, null = 아직 없음) */
+    private var lastLoggedNoLocationSignal: Boolean? = null
 
     /** 로그용: 방지턱보다 카메라를 앞세우는 중인지 */
     private var isCameraPrioritized = false
@@ -85,6 +87,7 @@ class TmapDataExtractor {
         // 안전운전(경로 없음)에서는 1(경로 매칭 불가)·3·4(이탈)가 정상적으로 나올 수 있어 0(GPS 신뢰 불가)만 실패로 본다
         val isMapMatchFailed = bundle.readInt("currentMapMatchStatus") == MAP_MATCH_GPS_UNTRUSTED
         logGpsStateChange(gpsState)
+        logNoLocationSignalChange(bundle.readBoolean("noLocationSignal"))
         if (isTunnel || isGpsLost || isMapMatchFailed) {
             lastUnreliableLocationMs = now
         }
@@ -320,6 +323,7 @@ class TmapDataExtractor {
         lastUnreliableLocationMs = 0L
         lastKnownRoadName = ""
         lastLoggedGpsState = -1
+        lastLoggedNoLocationSignal = null
         roadAreaTagTracker.reset()
         lastSentAreaTag = null
         isCameraPrioritized = false
@@ -495,6 +499,18 @@ class TmapDataExtractor {
      * gpsState 변화 기록. 1(약함) ↔ 2(양호)는 실내·도심에서 몇 초마다 바뀌어 기록하지 않고,
      * 0(신호 없음)·3(터널)·4(지하차도)로 들어가거나 나올 때만 남긴다.
      */
+    /**
+     * Tmap 이 GPS 신호를 잃었다고 판단한 시점 / 다시 잡은 시점 기록 (EDC noLocationSignal 변화만).
+     * 끊김 감시 로그([상세][감시])와 함께 보면 폰 GPS 문제인지 Tmap 판단인지 구분할 수 있다.
+     */
+    private fun logNoLocationSignalChange(isNoLocationSignal: Boolean?) {
+        if (isNoLocationSignal == null || isNoLocationSignal == lastLoggedNoLocationSignal) return
+        val isFirstValue = lastLoggedNoLocationSignal == null
+        lastLoggedNoLocationSignal = isNoLocationSignal
+        if (isFirstValue && !isNoLocationSignal) return   // 시작 시 정상이면 기록 안 함
+        BridgeLog.d(if (isNoLocationSignal) "[위치] Tmap: GPS 신호 없음" else "[위치] Tmap: GPS 신호 다시 잡힘")
+    }
+
     private fun logGpsStateChange(gpsState: Int?) {
         val gpsStateValue = gpsState ?: -1
         if (gpsStateValue == lastLoggedGpsState) return

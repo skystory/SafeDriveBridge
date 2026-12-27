@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.tabs.TabLayout
 import com.optech.safedrivebridge.databinding.ActivitySettingsBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -47,6 +48,7 @@ class SettingsActivity : AppCompatActivity() {
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
         SystemBarInsets.applyPadding(binding.root)
+        setupSettingsTabs()
         prefs = BridgePrefs(this)
         BridgeLog.init(this)
 
@@ -146,6 +148,35 @@ class SettingsActivity : AppCompatActivity() {
             binding.tvApiKeyStatus.visibility = View.GONE
             updateTmapKeyIssueLinkVisibility()
         }
+    }
+
+    /** 설정 종류별 탭 (연결 / 안전정보 / 앱 동작 / 로그). 고른 탭의 항목만 보인다 */
+    private fun setupSettingsTabs() {
+        val settingsSections = listOf(
+            "연결"     to binding.sectionConnection,
+            "안전정보" to binding.sectionSafety,
+            "앱 동작"  to binding.sectionAppBehavior,
+            "로그"     to binding.sectionLog
+        )
+        for ((tabTitle, _) in settingsSections) {
+            binding.tabSettings.addTab(binding.tabSettings.newTab().setText(tabTitle))
+        }
+        binding.tabSettings.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) = showSettingsSection(settingsSections, tab.position)
+            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+            override fun onTabReselected(tab: TabLayout.Tab) = Unit
+        })
+        showSettingsSection(settingsSections, binding.tabSettings.selectedTabPosition.coerceAtLeast(0))
+    }
+
+    private fun showSettingsSection(settingsSections: List<Pair<String, View>>, selectedTabIndex: Int) {
+        settingsSections.forEachIndexed { sectionIndex, (_, sectionView) ->
+            sectionView.visibility = if (sectionIndex == selectedTabIndex) View.VISIBLE else View.GONE
+        }
+        // 로그 탭은 켜고 끄면 바로 적용되므로 저장 버튼을 숨긴다
+        val isLogTab = settingsSections.getOrNull(selectedTabIndex)?.second == binding.sectionLog
+        binding.layoutSaveBar.visibility = if (isLogTab) View.GONE else View.VISIBLE
+        binding.svSettings.scrollTo(0, 0)
     }
 
     private fun updateTmapKeyIssueLinkVisibility() {

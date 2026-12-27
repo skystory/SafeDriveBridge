@@ -58,8 +58,9 @@ $ApkReleaseName  = "SafeDriveBridge-v{0}.apk"
 # 저장소에 절대 올라가면 안 되는 파일 (gitignore 가 빠지거나 바뀌었을 때 대비)
 $ForbiddenFilePatterns = @("local.properties", "*.keystore", "*.jks", "*.apk", "*.aab")
 
-# 길찾기 제거 때 내용만 비워 둔 파일 (있으면 배포 전에 지운다)
-$RemovedPlaceholderFile = Join-Path $ProjectDir "app\src\main\java\com\optech\safedrivebridge\RouteGuidanceController.kt"
+# 기능을 없애며 내용만 비워 둔 소스 파일: 이 표시가 들어 있고 작은 파일이면 배포 전에 지운다
+$RemovedPlaceholderMarker = "삭제해도 됩니다"
+$SourceDirectory = Join-Path $ProjectDir "app\src"
 
 # ─────────────────────────────────────────────────────────────
 # 공통 함수
@@ -187,9 +188,11 @@ $releaseTag = "v$($appVersion.Name)"
 # ─────────────────────────────────────────────────────────────
 # 2. 정리 (길찾기 제거로 비워 둔 파일)
 # ─────────────────────────────────────────────────────────────
-if ((Test-Path $RemovedPlaceholderFile) -and (Get-Item $RemovedPlaceholderFile).Length -lt 300) {
-    Remove-Item $RemovedPlaceholderFile
-    Write-Note "비어 있던 RouteGuidanceController.kt 를 지웠습니다"
+$placeholderSourceFiles = Get-ChildItem -Path $SourceDirectory -Recurse -Filter *.kt -File |
+    Where-Object { $_.Length -lt 400 -and (Get-Content $_.FullName -Raw -Encoding UTF8) -match $RemovedPlaceholderMarker }
+foreach ($placeholderSourceFile in $placeholderSourceFiles) {
+    Remove-Item $placeholderSourceFile.FullName
+    Write-Note "비어 있던 $($placeholderSourceFile.Name) 를 지웠습니다"
 }
 
 # ─────────────────────────────────────────────────────────────
