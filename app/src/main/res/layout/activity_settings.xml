@@ -263,6 +263,22 @@
                 android:textSize="12sp" />
 
             <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/swAutoRestartTmap"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:maxLines="1"
+                android:text="Tmap 데이터가 끊기면 자동 재시작"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="폰 GPS 는 잡히는데 Tmap 안전정보가 30초 넘게 오지 않으면 Tmap 안전운행을 다시 시작합니다. (1분에 한 번까지)"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/swAutoStart"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"

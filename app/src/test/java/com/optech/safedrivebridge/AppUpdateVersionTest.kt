@@ -46,4 +46,17 @@ class AppUpdateVersionTest {
     fun changeNotes_withoutHeader_keepWholeText() {
         assertEquals("직접 쓴 설명", AppUpdateChecker.extractChangeNotes("# 직접 쓴 설명\n"))
     }
+
+    @Test
+    fun installedUpdateApk_sameOrOlderVersionIsDeleted() {
+        assertTrue(AppUpdateChecker.isInstalledUpdateApk("SafeDriveBridge-v1.0.5.apk", "1.0.5"))
+        assertTrue(AppUpdateChecker.isInstalledUpdateApk("SafeDriveBridge-v1.0.4.apk", "1.0.5"))
+    }
+
+    @Test
+    fun installedUpdateApk_newerVersionAndOtherFilesAreKept() {
+        assertFalse(AppUpdateChecker.isInstalledUpdateApk("SafeDriveBridge-v1.0.6.apk", "1.0.5"))
+        assertFalse(AppUpdateChecker.isInstalledUpdateApk("other.apk", "1.0.5"))
+        assertEquals("1.0.10", AppUpdateChecker.versionFromUpdateApkFileName(AppUpdateChecker.updateApkFileName("1.0.10")))
+    }
 }

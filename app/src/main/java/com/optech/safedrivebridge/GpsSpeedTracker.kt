@@ -20,7 +20,13 @@ class GpsSpeedTracker(context: Context) {
     @Volatile private var latestSpeedMps: Double? = null
     @Volatile private var latestFixElapsedMs: Long = 0L
 
+    /** 속도 유무와 관계없는 마지막 GPS 수신 (끊김 감시·Tmap 재시작 판단용) */
+    @Volatile private var latestAnyFixElapsedMs: Long = 0L
+    @Volatile private var latestFixAccuracyM: Float? = null
+
     private val gpsLocationListener = LocationListener { location: Location ->
+        latestAnyFixElapsedMs = location.elapsedRealtimeNanos / 1_000_000L
+        latestFixAccuracyM = if (location.hasAccuracy()) location.accuracy else null
         if (location.hasSpeed()) {
             latestSpeedMps = location.speed.toDouble()
             latestFixElapsedMs = location.elapsedRealtimeNanos / 1_000_000L
@@ -55,6 +61,30 @@ class GpsSpeedTracker(context: Context) {
         val fixAgeMs = SystemClock.elapsedRealtime() - latestFixElapsedMs
         if (fixAgeMs > GPS_FRESH_MS) return null
         return latestSpeedMps?.coerceIn(0.0, MAX_SPEED_MPS)
+    }
+
+    /** 폰 GPS 가 최근 GPS_FRESH_MS 안에 위치를 받았는지 */
+    fun hasFreshFix(): Boolean {
+        if (latestAnyFixElapsedMs == 0L) return false
+        return SystemClock.elapsedRealtime() - latestAnyFixElapsedMs <= GPS_FRESH_MS
+    }
+
+    /** 끊김 감시 로그용 폰 GPS 상태 한 줄 (위치 서비스 켜짐 · 마지막 수신 · 정확도 · 속도) */
+    fun describeGpsStatus(): String {
+        val gpsProviderText = try {
+            if (locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true) "켜짐" else "꺼짐"
+        } catch (_: Exception) {
+            "확인 불가"
+        }
+        val lastFixText = if (latestAnyFixElapsedMs == 0L) {
+            "수신 기록 없음"
+        } else {
+            val fixAgeSeconds = (SystemClock.elapsedRealtime() - latestAnyFixElapsedMs) / 1000.0
+            String.format(java.util.Locale.US, "%.1f초 전", fixAgeSeconds)
+        }
+        val accuracyText = latestFixAccuracyM?.let { String.format(java.util.Locale.US, "%.0fm", it) } ?: "?"
+        val speedText = freshSpeedMps()?.let { String.format(java.util.Locale.US, "%.1fkm/h", it * 3.6) } ?: "없음"
+        return "폰 GPS: 위치서비스 $gpsProviderText · 마지막 수신 $lastFixText · 정확도 $accuracyText · 속도 $speedText"
     }
 
     companion object {

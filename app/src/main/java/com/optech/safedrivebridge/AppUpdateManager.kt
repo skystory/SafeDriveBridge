@@ -45,9 +45,28 @@ class AppUpdateManager(
     /** 앱 실행 때 자동 확인: 새 버전이 없거나, 건너뛰기로 한 버전이거나, 조회에 실패하면 조용히 넘어간다 */
     fun checkOnLaunch() {
         activity.lifecycleScope.launch {
+            withContext(Dispatchers.IO) { deleteInstalledUpdateApks() }
             // 첫 화면·권한 요청이 먼저 뜨도록 잠깐 기다린다
             delay(LAUNCH_CHECK_DELAY_MS)
             checkForUpdate(isManualCheck = false)
+        }
+    }
+
+    /**
+     * 이미 설치가 끝난 업데이트 APK(지금 버전과 같거나 낮은 버전)를 지운다. (한 개 약 90MB 라 쌓이지 않게)
+     * 아직 설치하지 않은 더 높은 버전 APK 는 남겨 둔다.
+     */
+    private fun deleteInstalledUpdateApks() {
+        val downloadDirectory = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return
+        val installedVersionName = BuildConfig.VERSION_NAME
+        val installedApkFiles = downloadDirectory.listFiles()
+            ?.filter { apkFile -> apkFile.isFile && AppUpdateChecker.isInstalledUpdateApk(apkFile.name, installedVersionName) }
+            .orEmpty()
+        for (installedApkFile in installedApkFiles) {
+            val apkSizeText = formatMegabytes(installedApkFile.length())
+            if (installedApkFile.delete()) {
+                BridgeLog.d("[업데이트] 설치가 끝난 APK 삭제: ${installedApkFile.name} ($apkSizeText)")
+            }
         }
     }
 
@@ -114,7 +133,7 @@ class AppUpdateManager(
     }
 
     private fun startApkDownload(latestRelease: LatestRelease) {
-        val apkFileName = "SafeDriveBridge-v${latestRelease.versionName}.apk"
+        val apkFileName = AppUpdateChecker.updateApkFileName(latestRelease.versionName)
         val downloadDirectory = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
         if (downloadDirectory == null) {
             showToast("저장 공간을 사용할 수 없어 다운로드하지 못했습니다")

@@ -94,6 +94,21 @@ object AppUpdateChecker {
             .joinToString("\n")
     }
 
+    /** 앱이 받는 업데이트 APK 파일 이름 (예: SafeDriveBridge-v1.0.5.apk) */
+    private val UPDATE_APK_FILE_NAME_REGEX = Regex("^SafeDriveBridge-v(.+)\\.apk$", RegexOption.IGNORE_CASE)
+
+    fun updateApkFileName(versionName: String): String = "SafeDriveBridge-v$versionName.apk"
+
+    /** "SafeDriveBridge-v1.0.5.apk" → "1.0.5". 업데이트 APK 이름이 아니면 null */
+    fun versionFromUpdateApkFileName(apkFileName: String): String? =
+        UPDATE_APK_FILE_NAME_REGEX.find(apkFileName)?.groupValues?.get(1)
+
+    /** 받아 둔 업데이트 APK 를 지워도 되는지: 지금 설치된 버전과 같거나 낮으면 이미 설치가 끝난 파일 */
+    fun isInstalledUpdateApk(apkFileName: String, installedVersion: String): Boolean {
+        val apkVersion = versionFromUpdateApkFileName(apkFileName) ?: return false
+        return !isNewerVersion(apkVersion, installedVersion)
+    }
+
     /** "v1.0.2" → "1.0.2" */
     fun normalizeVersion(versionText: String): String =
         versionText.trim().removePrefix("v").removePrefix("V")

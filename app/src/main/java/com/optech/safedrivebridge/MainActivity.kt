@@ -11,12 +11,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
+import android.provider.Settings
 import android.util.Rational
 import android.view.View
 import android.widget.Toast
@@ -46,6 +49,8 @@ class MainActivity : AppCompatActivity() {
 
     /** 종료 버튼을 여러 번 눌러도 종료 처리는 한 번만 */
     private var isExitingApp = false
+    /** 배터리 "제한 없음" 설정 화면을 열어 둔 상태 (돌아오면 결과 확인) */
+    private var isWaitingBatterySettingResult = false
     private lateinit var appUpdateManager: AppUpdateManager
 
     /** PIP 버튼 아이콘(시작/중지)을 서비스 상태가 바뀔 때만 다시 만들기 위한 마지막 반영 상태 */
@@ -97,7 +102,7 @@ class MainActivity : AppCompatActivity() {
         prefs = BridgePrefs(this)
         BridgeLog.init(this)
 
-        // 종료 직후(3초 안) 시스템이 화면을 다시 띄운 경우: 아무것도 시작하지 않고 바로 닫는다
+        // 종료 직후(2초 안) 시스템이 화면을 다시 띄운 경우: 아무것도 시작하지 않고 바로 닫는다
         if (prefs.isRightAfterExit()) {
             val elapsedSinceExitMs = System.currentTimeMillis() - prefs.lastExitRequestedMs
             BridgeLog.d("[앱] 종료 직후(${elapsedSinceExitMs}ms) 다시 열려 바로 닫습니다")
@@ -109,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         // 백그라운드 여부 추적 + 서비스의 자동 종료 요청을 이 화면이 받아 완전 종료한다
         AppLifecycleMonitor.register(application)
         AppLifecycleMonitor.exitRequestHandler = { _ -> exitApp(EXIT_LOG_AUTO) }
+        AppLifecycleMonitor.tmapRestartHandler = { restartTmapSafeDrive() }
 
         // 알림의 "앱 종료"로 앱이 새로 열린 경우: 화면을 준비하지 않고 바로 종료
         if (intent?.action == ACTION_EXIT_APP) {
@@ -126,6 +132,9 @@ class MainActivity : AppCompatActivity() {
         appUpdateManager = AppUpdateManager(this, prefs)
         if (savedInstanceState == null) appUpdateManager.checkOnLaunch()
 
+        // 배터리 사용이 "제한 없음"이 아니면 시작할 때마다 안내 (백그라운드에서 Tmap·GPS 가 멈추는 원인)
+        if (savedInstanceState == null) checkBatteryUnrestrictedOnLaunch()
+
         if (prefs.tmapApiKey.isEmpty()) {
             // 처음 실행(키 없음)이면 바로 설정 화면으로 안내. 화면 회전 등 재생성 때는 다시 열지 않음
             if (savedInstanceState == null) openSettingsForApiKey()
@@ -137,6 +146,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         // 이 화면이 사라지면 서비스가 직접 종료하도록 처리기를 내려놓는다 (화면 회전 시엔 새 화면이 다시 등록)
         AppLifecycleMonitor.exitRequestHandler = null
+        AppLifecycleMonitor.tmapRestartHandler = null
         try {
             unregisterReceiver(pipActionReceiver)
         } catch (_: Exception) {
@@ -291,6 +301,17 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         openingSettings = false
         updatePipParams()
+        // 배터리 설정 화면에 다녀왔으면 결과를 확인한다
+        if (isWaitingBatterySettingResult) {
+            isWaitingBatterySettingResult = false
+            val isUnrestricted = isBatteryUnrestricted()
+            BridgeLog.d("[배터리] 설정 후 확인: 제한 없음=$isUnrestricted")
+            Toast.makeText(
+                this,
+                if (isUnrestricted) "배터리 사용이 '제한 없음'으로 설정되었습니다." else "아직 '제한 없음'이 아닙니다. 다음 실행 때 다시 안내합니다.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
         // 설치 권한을 허용하러 설정에 다녀왔으면 업데이트 설치를 이어간다
         if (::appUpdateManager.isInitialized) appUpdateManager.resumePendingInstall()
     }
@@ -419,6 +440,79 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }, 800L)
+    }
+
+    /** 이 앱이 배터리 최적화에서 빠져 있는지 (= 배터리 사용 "제한 없음") */
+    private fun isBatteryUnrestricted(): Boolean {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return powerManager.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    /**
+     * 시작할 때마다 배터리 사용이 "제한 없음"인지 확인하고, 아니면 설정하라고 안내한다.
+     * (최적화 상태면 화면이 꺼지거나 백그라운드일 때 Tmap 안전정보·GPS 가 멈출 수 있다)
+     */
+    private fun checkBatteryUnrestrictedOnLaunch() {
+        val isUnrestricted = isBatteryUnrestricted()
+        BridgeLog.d("[배터리] 시작 시 확인: 제한 없음=$isUnrestricted")
+        if (isUnrestricted) return
+
+        AlertDialog.Builder(this)
+            .setTitle("배터리 사용을 '제한 없음'으로 설정해 주세요")
+            .setMessage(
+                "지금은 배터리 최적화 대상이라 백그라운드나 화면이 꺼졌을 때 " +
+                    "Tmap 안전정보와 GPS 가 멈출 수 있습니다.\n\n" +
+                    "'설정 열기'를 누른 뒤 '허용' 또는 '제한 없음'을 선택해 주세요."
+            )
+            .setPositiveButton("설정 열기") { _, _ -> openBatteryUnrestrictedSetting() }
+            .setNegativeButton("나중에", null)
+            .show()
+    }
+
+    /** 배터리 최적화 제외 요청 창을 연다. 안 되면 앱 정보 화면(배터리 메뉴가 있는 곳)을 연다 */
+    private fun openBatteryUnrestrictedSetting() {
+        val packageUri = Uri.parse("package:$packageName")
+        val ignoreOptimizationIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
+        val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+        isWaitingBatterySettingResult = true
+        try {
+            startActivity(ignoreOptimizationIntent)
+        } catch (_: Exception) {
+            try {
+                startActivity(appDetailsIntent)
+                Toast.makeText(this, "배터리 → '제한 없음'을 선택해 주세요.", Toast.LENGTH_LONG).show()
+            } catch (_: Exception) {
+                isWaitingBatterySettingResult = false
+                Toast.makeText(this, "설정 화면을 열 수 없습니다. 앱 정보 → 배터리에서 직접 설정해 주세요.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /**
+     * Tmap 안전운행 다시 시작 (설정 "Tmap 데이터가 끊기면 자동 재시작" — 서비스가 요청).
+     * 주행을 멈췄다가 TMAP_RESTART_DELAY_MS 뒤 안전운행을 다시 시작한다.
+     */
+    private fun restartTmapSafeDrive() {
+        val fragment = navigationFragment
+        if (fragment == null || isExitingApp || isFinishing || isDestroyed) {
+            BridgeLog.d("[Tmap 재시작] Tmap 지도 화면이 없어 다시 시작하지 못함")
+            return
+        }
+        try {
+            fragment.stopDrive()
+        } catch (e: Throwable) {
+            BridgeLog.d("[Tmap 재시작] 주행 중지 실패: ${e.message}")
+        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (isExitingApp || isFinishing || isDestroyed) return@postDelayed
+            try {
+                keepTmapRunningInBackground(fragment)
+                fragment.startSafeDrive()
+                BridgeLog.d("[Tmap 재시작] 안전운행 다시 시작함")
+            } catch (e: Throwable) {
+                BridgeLog.d("[Tmap 재시작] 안전운행 시작 실패: ${e.message}")
+            }
+        }, TMAP_RESTART_DELAY_MS)
     }
 
     /**
@@ -626,6 +720,8 @@ class MainActivity : AppCompatActivity() {
 
         /** 완전 종료 때 서비스·화면 정리를 기다렸다가 프로세스를 끝낼 시간 */
         private const val PROCESS_KILL_DELAY_MS = 500L
+        /** Tmap 재시작: 주행 중지 후 안전운행을 다시 시작하기까지 기다리는 시간 */
+        private const val TMAP_RESTART_DELAY_MS = 1_500L
         private const val EXIT_LOG_USER = "[앱] 사용자 종료"
         private const val EXIT_LOG_AUTO = "[앱] 자동 종료 (화면·Tmap 정리)"
 

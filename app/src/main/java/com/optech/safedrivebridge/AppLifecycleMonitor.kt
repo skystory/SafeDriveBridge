@@ -32,6 +32,13 @@ object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
     @Volatile
     var exitRequestHandler: ((exitReason: String) -> Unit)? = null
 
+    /**
+     * 서비스 → 화면 쪽 "Tmap 안전운행 다시 시작" 요청 처리기. Tmap 지도(NavigationFragment)는 화면에 있으므로
+     * MainActivity 가 살아 있는 동안 등록해 둔다. 메인 스레드에서 부른다.
+     */
+    @Volatile
+    var tmapRestartHandler: (() -> Unit)? = null
+
     fun register(application: Application) {
         if (isRegistered) return
         isRegistered = true

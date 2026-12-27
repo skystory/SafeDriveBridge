@@ -60,7 +60,14 @@ class OptechBridgeService : Service() {
     private var hasSentFreshData = false
 
     // 실차 검증용: Tmap EDC 이벤트 간격 통계 (extractDispatcher 에서만 접근)
-    private var lastEdcEventMs: Long = 0L
+    @Volatile private var lastEdcEventMs: Long = 0L
+
+    // Tmap 끊김 감시·자동 재시작 (송신 루프에서만 접근, lastTmapRestartMs 는 EDC 처리에서도 읽음)
+    private var lastStallWatchLogMs: Long = 0L
+    @Volatile private var lastTmapRestartMs: Long = 0L
+    @Volatile private var isWaitingTmapRestartResult = false
+    private var tmapRestartCount: Int = 0
+    private var isRestartSkipLoggedForNoGps = false
     private var edcStatsWindowStartMs: Long = 0L
     private var edcEventCountInWindow: Int = 0
     private var edcIntervalSumMs: Long = 0L
@@ -133,7 +140,7 @@ class OptechBridgeService : Service() {
             return START_NOT_STICKY
         }
 
-        // 종료 직후(3초 안) 다시 시작 요청이 오면 무시하고 서비스를 끝낸다
+        // 종료 직후(2초 안) 다시 시작 요청이 오면 무시하고 서비스를 끝낸다
         if (!isRunning.get() && prefs.isRightAfterExit()) {
             BridgeLog.d("[서비스] 종료 직후 시작 요청이라 무시합니다")
             stopSelf()
@@ -188,6 +195,10 @@ class OptechBridgeService : Service() {
             edcEventCountInWindow++
         }
         lastEdcEventMs = nowMs
+        if (isWaitingTmapRestartResult) {
+            isWaitingTmapRestartResult = false
+            BridgeLog.d("[Tmap 재시작] Tmap 데이터 다시 들어옴 (재시작 요청 ${(nowMs - lastTmapRestartMs) / 1000}초 뒤)")
+        }
         if (edcStatsWindowStartMs == 0L) edcStatsWindowStartMs = nowMs
 
         if (nowMs - edcStatsWindowStartMs >= EDC_STATS_WINDOW_MS && edcEventCountInWindow > 0) {
@@ -603,6 +614,7 @@ class OptechBridgeService : Service() {
             while (isActive && isRunning.get()) {
                 sendCurrentPayload()
                 checkBeaconTimeout()
+                checkTmapDataStall(System.currentTimeMillis())
                 delay(SEND_INTERVAL_MS)
             }
         }
@@ -690,6 +702,59 @@ class OptechBridgeService : Service() {
     }
 
     /**
+     * Tmap 안전정보(EDC)가 끊겼을 때:
+     *  1. [상세] 끊김 감시: 10초 넘게 안 오면 10초마다 폰 GPS 상태를 기록 ("상세 로그"를 켰을 때만)
+     *     → 폰 GPS 까지 끊긴 건지, Tmap 만 멈춘 건지 구분하려는 기록
+     *  2. 자동 재시작(설정): 폰 GPS 는 정상인데 30초 넘게 안 오면 Tmap 안전운행을 다시 시작 (1분에 한 번까지)
+     */
+    private fun checkTmapDataStall(nowMs: Long) {
+        val lastTmapDataMs = if (lastEdcEventMs > 0L) lastEdcEventMs else serviceStartedMs
+        if (lastTmapDataMs == 0L) return
+        val tmapSilentMs = nowMs - lastTmapDataMs
+        if (tmapSilentMs < TMAP_SILENCE_WATCH_MS) {
+            lastStallWatchLogMs = 0L
+            isRestartSkipLoggedForNoGps = false
+            return
+        }
+
+        if (BridgeLog.isVerbose && nowMs - lastStallWatchLogMs >= TMAP_SILENCE_WATCH_MS) {
+            lastStallWatchLogMs = nowMs
+            val screenText = if (AppLifecycleMonitor.isInBackground) "백그라운드" else "화면 보임"
+            BridgeLog.v(
+                "[상세][감시] Tmap 데이터 ${tmapSilentMs / 1000}초 없음 · ${gpsSpeedTracker.describeGpsStatus()} · 앱 $screenText"
+            )
+        }
+
+        if (!prefs.autoRestartTmapWhenStalled) return
+        if (tmapSilentMs < TMAP_RESTART_AFTER_SILENCE_MS) return
+        if (nowMs - lastTmapRestartMs < TMAP_RESTART_COOLDOWN_MS) return
+        if (!gpsSpeedTracker.hasFreshFix()) {
+            // 폰 GPS 까지 끊겼으면 Tmap 을 다시 시작해도 소용없다 (위치·거치 문제)
+            if (!isRestartSkipLoggedForNoGps) {
+                isRestartSkipLoggedForNoGps = true
+                BridgeLog.d("[Tmap 재시작] Tmap 데이터 ${tmapSilentMs / 1000}초 없음, 폰 GPS 도 끊겨 재시작하지 않음 · ${gpsSpeedTracker.describeGpsStatus()}")
+            }
+            return
+        }
+
+        lastTmapRestartMs = nowMs
+        isWaitingTmapRestartResult = true
+        tmapRestartCount++
+        BridgeLog.d(
+            "[Tmap 재시작] Tmap 데이터 ${tmapSilentMs / 1000}초 없음 (폰 GPS 정상) → 안전운행 다시 시작 요청 " +
+                "(${tmapRestartCount}번째) · ${gpsSpeedTracker.describeGpsStatus()}"
+        )
+        Handler(Looper.getMainLooper()).post {
+            val tmapRestartHandler = AppLifecycleMonitor.tmapRestartHandler
+            if (tmapRestartHandler == null) {
+                BridgeLog.d("[Tmap 재시작] 앱 화면이 없어 다시 시작하지 못함")
+            } else {
+                tmapRestartHandler()
+            }
+        }
+    }
+
+    /**
      * Tmap 데이터가 1.5초 넘게 끊겨 OPTECH 로 빈 값(카메라·제한속도 해제)을 보내기 시작할 때와 다시 들어올 때 기록.
      * (OPTECH 화면에서 카메라가 일찍 사라지거나 다시 나타나는 원인 확인용)
      */
@@ -729,6 +794,12 @@ class OptechBridgeService : Service() {
         private const val BEACON_IDENTITY_KEY = "Carrot2"
         private const val RECEIVE_CONFIRM_TIMEOUT_MS = 3_500L
         private const val EDC_STATS_WINDOW_MS = 10_000L
+        /** [상세] 끊김 감시: Tmap 데이터가 이 시간 넘게 없으면 이 간격으로 폰 GPS 상태 기록 */
+        private const val TMAP_SILENCE_WATCH_MS = 10_000L
+        /** 자동 재시작: Tmap 데이터가 이 시간 넘게 없고 폰 GPS 가 정상이면 다시 시작 */
+        private const val TMAP_RESTART_AFTER_SILENCE_MS = 30_000L
+        /** 자동 재시작: 다시 시작한 뒤 이 시간 안에는 또 하지 않음 */
+        private const val TMAP_RESTART_COOLDOWN_MS = 60_000L
         private const val UNICAST_ADDRESS_REFRESH_MS = 5_000L
         /** 송신에 쓰지 않는 인터페이스 (모바일 데이터·VPN·블루투스 테더링 등) */
         private val EXCLUDED_INTERFACE_KEYWORDS = listOf("rmnet", "ccmni", "wwan", "tun", "ppp", "clat", "dummy", "bt-pan")

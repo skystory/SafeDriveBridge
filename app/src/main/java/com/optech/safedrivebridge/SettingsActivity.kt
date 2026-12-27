@@ -64,6 +64,7 @@ class SettingsActivity : AppCompatActivity() {
         binding.rgLeaveAction.check(if (prefs.autoPipOnLeave) R.id.rbLeavePip else R.id.rbLeaveBackground)
         binding.swAutoStart.isChecked = prefs.autoStartOnLaunch
         binding.swAutoExitDisconnected.isChecked = prefs.autoExitWhenDisconnected
+        binding.swAutoRestartTmap.isChecked = prefs.autoRestartTmapWhenStalled
 
         // 버전 표시를 누르면 업데이트를 직접 확인한다
         appUpdateManager = AppUpdateManager(this, prefs)
@@ -92,6 +93,7 @@ class SettingsActivity : AppCompatActivity() {
             prefs.autoPipOnLeave = binding.rgLeaveAction.checkedRadioButtonId == R.id.rbLeavePip
             prefs.autoStartOnLaunch = binding.swAutoStart.isChecked
             prefs.autoExitWhenDisconnected = binding.swAutoExitDisconnected.isChecked
+            prefs.autoRestartTmapWhenStalled = binding.swAutoRestartTmap.isChecked
 
             Toast.makeText(this, "설정이 저장되었습니다.", Toast.LENGTH_SHORT).show()
             setResult(Activity.RESULT_OK)
