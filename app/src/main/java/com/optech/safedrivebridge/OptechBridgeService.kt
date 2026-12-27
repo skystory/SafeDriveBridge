@@ -69,6 +69,11 @@ class OptechBridgeService : Service() {
     /** Tmap 데이터가 끊겨 OPTECH 에 빈 값(안전정보 해제)을 보내는 중인지 — 로그용 */
     private var isSendingEmptyForGap = false
     private var hasSentFreshData = false
+    /** 마지막으로 새 Tmap 데이터를 보낸 시각과 그때 Tmap 속도 (끊긴 시간·주행 중 여부 판단용, 송신 루프에서만 접근) */
+    private var lastFreshSendMs: Long = 0L
+    private var lastFreshTmapSpeedKph: Int = -1
+    /** 끊김이 길어(TMAP_GAP_SCREEN_MS) 화면에 "Tmap 데이터 끊김"을 표시했는지 */
+    private var isTmapGapShownOnScreen = false
     /** Tmap 재시작 뒤 데이터가 돌아온 것을 [Tmap 재시작] 로그로 이미 남겼는지 (같은 사건을 [송신] 로그로 또 남기지 않게) */
     @Volatile private var isDataReturnLoggedByRestart = false
 
@@ -215,7 +220,7 @@ class OptechBridgeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     /**
-     * Tmap EDC 이벤트가 몇 ms 간격으로 오는지 10초마다 로그로 남긴다.
+     * Tmap EDC 이벤트가 몇 ms 간격으로 오는지 10초마다 상세 로그로 남긴다.
      * 간격이 CarrotPayloadSelector.STALE_LIMIT_MS(1.5초)보다 자주 길어지면 카메라 정보가 깜빡일 수 있다.
      */
     private fun recordEdcEventInterval() {
@@ -235,15 +240,15 @@ class OptechBridgeService : Service() {
         }
         if (edcStatsWindowStartMs == 0L) edcStatsWindowStartMs = nowMs
 
-        // 10초 통계: 최대 간격이 OPTECH 해제 기준(1.5초)을 넘은 구간만 일반 로그로, 나머지는 상세 로그로
+        // 10초 통계는 상세 로그로만 (끊김은 [송신] 로그가 끊긴 시간과 함께 남긴다)
         val isStatsWindowDone = nowMs - edcStatsWindowStartMs >= EDC_STATS_WINDOW_MS && edcEventCountInWindow > 0
-        val hasLongGapInWindow = edcIntervalMaxMs > CarrotPayloadSelector.STALE_LIMIT_MS
-        if (isStatsWindowDone && (hasLongGapInWindow || BridgeLog.isVerbose)) {
+        if (isStatsWindowDone && BridgeLog.isVerbose) {
             val averageIntervalMs = edcIntervalSumMs / edcEventCountInWindow
-            val statsText = "최근 ${(nowMs - edcStatsWindowStartMs) / 1000}초: 이벤트 ${edcEventCountInWindow}회, " +
-                "평균 간격 ${averageIntervalMs}ms, 최대 간격 ${edcIntervalMaxMs}ms, " +
-                "GPS 속도=${gpsSpeedTracker.freshSpeedMps()?.let { "%.1fkm/h".format(java.util.Locale.US, it * 3.6) } ?: "없음"}"
-            if (hasLongGapInWindow) BridgeLog.d("[EDC] $statsText") else BridgeLog.v("[상세][EDC] $statsText")
+            BridgeLog.v(
+                "[상세][EDC] 최근 ${(nowMs - edcStatsWindowStartMs) / 1000}초: 이벤트 ${edcEventCountInWindow}회, " +
+                    "평균 간격 ${averageIntervalMs}ms, 최대 간격 ${edcIntervalMaxMs}ms, " +
+                    "GPS 속도=${gpsSpeedTracker.freshSpeedMps()?.let { "%.1fkm/h".format(Locale.US, it * 3.6) } ?: "없음"}"
+            )
         }
         if (isStatsWindowDone) {
             edcStatsWindowStartMs = nowMs
@@ -667,12 +672,13 @@ class OptechBridgeService : Service() {
     private fun sendCurrentPayload() {
         if (!isRunning.get()) return
         val tmapSnapshot = latestTmapSnapshot
+        val sendDecisionMs = System.currentTimeMillis()
         val sendDecision = payloadSelector.decide(
             latestNaviState = tmapSnapshot?.naviState,
             latestVersion   = tmapSnapshot?.version ?: 0L,
-            nowMs           = System.currentTimeMillis()
+            nowMs           = sendDecisionMs
         )
-        val isFirstEmptyOfGap = logTmapDataGap(sendDecision)
+        val isFirstEmptyOfGap = logTmapDataGap(sendDecision, sendDecisionMs)
         val payloadState = when (sendDecision) {
             is CarrotPayloadSelector.Decision.SendFresh -> sendDecision.naviState
             CarrotPayloadSelector.Decision.SendEmpty    -> OptechNaviState()
@@ -839,33 +845,56 @@ class OptechBridgeService : Service() {
     }
 
     /**
-     * Tmap 데이터가 1.5초 넘게 끊겨 OPTECH 로 빈 값(카메라·제한속도 해제)을 보내기 시작할 때와 다시 들어올 때 기록.
-     * (OPTECH 화면에서 카메라가 일찍 사라지거나 다시 나타나는 원인 확인용)
-     * 끊김이 시작되면 앱 화면도 OPTECH 와 같게 카메라·제한속도를 지우고 "Tmap 데이터 끊김"으로 표시한다.
+     * Tmap 데이터가 1.5초 넘게 끊겨 OPTECH 로 빈 값(카메라·제한속도 해제)을 보내는 구간을 기록한다.
+     *  - 정차 중·실내처럼 위치가 거의 안 바뀌면 Tmap 이 2~7초 간격으로만 데이터를 줘서 짧은 끊김이 계속 생긴다.
+     *    (2026-12-27 20:13~20:16 로그: 속도 0, EDC 간격 2초 → 7.4초 반복)
+     *    그래서 시작·재개를 한 줄씩 남기지 않고, 다시 들어올 때 끊긴 시간을 한 줄로 남긴다.
+     *    일반 로그는 주행 중(Tmap 속도 MOVING_SPEED_KPH 이상)에 TMAP_GAP_LOG_MS 넘게 끊긴 경우만, 나머지는 상세 로그로.
+     *  - 화면의 "Tmap 데이터 끊김" 표시와 카메라·제한속도 지우기는 TMAP_GAP_SCREEN_MS 넘게 끊겼을 때만 한다.
+     *    (짧은 끊김마다 바꾸면 화면이 계속 깜빡여 연결이 끊긴 것처럼 보인다)
      * @return 이번 송신이 끊김이 시작되고 처음 보내는 빈 값인지
      */
-    private fun logTmapDataGap(sendDecision: CarrotPayloadSelector.Decision): Boolean = when (sendDecision) {
+    private fun logTmapDataGap(sendDecision: CarrotPayloadSelector.Decision, nowMs: Long): Boolean = when (sendDecision) {
         is CarrotPayloadSelector.Decision.SendFresh -> {
-            // Tmap 재시작 결과 로그가 같은 사건을 이미 남겼으면 생략
+            val currentTmapSpeedKph = sendDecision.naviState.tmapSpeedKph
             if (isSendingEmptyForGap && !isDataReturnLoggedByRestart) {
-                BridgeLog.d("[송신] Tmap 데이터 다시 들어옴 → 안전정보 송신 재개")
+                val tmapGapMs = nowMs - lastFreshSendMs
+                val tmapGapText = String.format(Locale.US, "%.1f", tmapGapMs / 1000.0)
+                val gapSpeedKph = maxOf(lastFreshTmapSpeedKph, currentTmapSpeedKph)
+                val isMoving = gapSpeedKph >= MOVING_SPEED_KPH
+                val gapLogText = "Tmap 데이터 ${tmapGapText}초 끊겼다 다시 들어옴 (Tmap 속도 ${gapSpeedKph}km/h, 그동안 OPTECH 안전정보 해제 송신)"
+                // 화면에 끊김을 표시할 만큼 길었거나, 주행 중에 끊긴 경우만 일반 로그
+                if (isTmapGapShownOnScreen || (isMoving && tmapGapMs >= TMAP_GAP_LOG_MS)) {
+                    BridgeLog.d("[송신] $gapLogText")
+                } else {
+                    BridgeLog.v("[상세][송신] $gapLogText")
+                }
             }
             isDataReturnLoggedByRestart = false
             isSendingEmptyForGap = false
+            isTmapGapShownOnScreen = false
             hasSentFreshData = true
+            lastFreshSendMs = nowMs
+            lastFreshTmapSpeedKph = currentTmapSpeedKph
             false
         }
         CarrotPayloadSelector.Decision.SendEmpty -> {
             // 시작 직후 첫 데이터 전의 빈 값은 끊김이 아니다
-            val isGapStarting = hasSentFreshData && !isSendingEmptyForGap
-            if (isGapStarting) {
+            if (!hasSentFreshData) {
+                false
+            } else {
+                val isGapStarting = !isSendingEmptyForGap
                 isSendingEmptyForGap = true
-                BridgeLog.d("[송신] Tmap 데이터가 ${CarrotPayloadSelector.STALE_LIMIT_MS}ms 넘게 없음 → OPTECH 안전정보 해제 송신")
-                val lastNaviState = BridgeStateStore.uiState.value.naviState
-                BridgeStateStore.updateNaviState(OptechNaviState(roadName = lastNaviState.roadName))
-                BridgeStateStore.setTmapStatus("Tmap 데이터 끊김 (안전정보 해제 송신 중)", ready = false)
+                val tmapGapMs = nowMs - lastFreshSendMs
+                if (!isTmapGapShownOnScreen && tmapGapMs >= TMAP_GAP_SCREEN_MS) {
+                    isTmapGapShownOnScreen = true
+                    BridgeLog.d("[송신] Tmap 데이터가 ${TMAP_GAP_SCREEN_MS / 1000}초 넘게 없음 → OPTECH 안전정보 해제 송신 중")
+                    val lastNaviState = BridgeStateStore.uiState.value.naviState
+                    BridgeStateStore.updateNaviState(OptechNaviState(roadName = lastNaviState.roadName))
+                    BridgeStateStore.setTmapStatus("Tmap 데이터 끊김 (안전정보 해제 송신 중)", ready = false)
+                }
+                isGapStarting
             }
-            isGapStarting
         }
         CarrotPayloadSelector.Decision.Skip -> false
     }
@@ -892,6 +921,12 @@ class OptechBridgeService : Service() {
         private const val BEACON_IDENTITY_KEY = "Carrot2"
         private const val RECEIVE_CONFIRM_TIMEOUT_MS = 3_500L
         private const val EDC_STATS_WINDOW_MS = 10_000L
+        /** Tmap 끊김: 주행 중 이보다 길게 끊겼다 다시 들어오면 일반 로그로 남긴다 */
+        private const val TMAP_GAP_LOG_MS = 3_000L
+        /** Tmap 끊김 로그: 이 속도 이상이면 주행 중으로 본다 (정차 중에는 Tmap 이 원래 드물게 보냄) */
+        private const val MOVING_SPEED_KPH = 10
+        /** Tmap 끊김: 이보다 길게 끊기면 화면에 "Tmap 데이터 끊김"을 표시하고 카메라·제한속도를 지운다 */
+        private const val TMAP_GAP_SCREEN_MS = 10_000L
         /** [상세] 끊김 감시: Tmap 데이터가 이 시간 넘게 없으면 이 간격으로 폰 GPS 상태 기록 */
         private const val TMAP_SILENCE_WATCH_MS = 10_000L
         /** 자동 재시작: Tmap 데이터가 이 시간 넘게 없고 폰 GPS 가 정상이면 다시 시작 */

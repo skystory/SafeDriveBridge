@@ -318,7 +318,8 @@ class TmapDataExtractor {
             updatedAtMs = now,
             isTunnel = isTunnel,
             isGpsLost = isGpsLost,
-            isMapMatchFailed = isMapMatchFailed
+            isMapMatchFailed = isMapMatchFailed,
+            tmapSpeedKph = tmapSpeedKph ?: -1
         )
     }
 

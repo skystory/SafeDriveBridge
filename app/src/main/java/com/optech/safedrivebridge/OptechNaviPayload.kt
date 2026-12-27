@@ -27,7 +27,9 @@ data class OptechNaviState(
     /** GPS 신호 없음 (EDC noLocationSignal / gpsState 0) */
     val isGpsLost: Boolean = false,
     /** 맵매칭 실패 (EDC currentMapMatchStatus == 0, 수신한 GPS 를 믿을 수 없음) */
-    val isMapMatchFailed: Boolean = false
+    val isMapMatchFailed: Boolean = false,
+    /** Tmap 이 계산한 차 속도 km/h (모르면 -1). 로그 판단용 (OPTECH 로 보내지 않음) */
+    val tmapSpeedKph: Int = -1
 ) {
     fun toCarrotJson(packetIndex: Int): JsonObject {
         return JsonObject().apply {

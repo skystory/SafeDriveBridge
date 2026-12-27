@@ -96,6 +96,15 @@ function Get-AppVersion {
     }
 }
 
+# 마지막 커밋(HEAD)의 app/build.gradle.kts 에 적힌 versionName (읽지 못하면 빈 문자열)
+function Get-CommittedVersionName {
+    $committedGradleText = (& git -C $ProjectDir show "HEAD:app/build.gradle.kts" 2>$null) -join "`n"
+    if ($LASTEXITCODE -ne 0) { return "" }
+    $committedVersionMatch = [regex]::Match($committedGradleText, 'versionName\s*=\s*"([^"]+)"')
+    if ($committedVersionMatch.Success) { return $committedVersionMatch.Groups[1].Value }
+    return ""
+}
+
 function Set-AppVersion([string]$NewVersionName, [int]$NewVersionCode) {
     $gradleText = Get-Content $AppGradleFile -Raw -Encoding UTF8 -ErrorAction Stop
     $gradleText = [regex]::Replace($gradleText, 'versionName\s*=\s*"[^"]+"', "versionName = `"$NewVersionName`"")
@@ -171,7 +180,13 @@ if ($Version) {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { Stop-Deploy "버전은 1.0.1 같은 형식이어야 합니다: '$Version'" }
     $currentVersionParts = $appVersion.Name.Split(".") | ForEach-Object { [int]$_ }
     $nextPatchVersion = "{0}.{1}.{2}" -f $currentVersionParts[0], $currentVersionParts[1], ($currentVersionParts[2] + 1)
-    if ([version]$Version -le [version]$appVersion.Name) {
+    # 이전 실행이 버전만 올리고 (빌드 실패 등으로) 커밋 전에 멈췄으면 같은 버전으로 이어서 진행한다
+    $committedVersionName = Get-CommittedVersionName
+    $isVersionBumpedButNotCommitted = ($Version -eq $appVersion.Name) -and
+        ($committedVersionName -ne "") -and ($committedVersionName -ne $appVersion.Name)
+    if ($isVersionBumpedButNotCommitted) {
+        Write-Note "이전 실행에서 이미 $Version 로 올려 두었고 아직 커밋 전입니다 (커밋된 버전 $committedVersionName) → 그대로 진행"
+    } elseif ([version]$Version -le [version]$appVersion.Name) {
         # 같은 버전으로 다시 배포하면 폰에서 어느 APK 인지 구분할 수 없고 덮어쓰기 설치도 안 되므로 막는다
         Stop-Deploy ("현재 버전이 이미 $($appVersion.Name) 입니다. 더 높은 버전을 주세요 (예: -Version $nextPatchVersion)`n" +
                      "  버전을 바꾸지 않고 배포만 하려면 -Version 없이 실행하세요")
