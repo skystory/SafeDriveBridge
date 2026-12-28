@@ -74,6 +74,8 @@ class OptechBridgeService : Service() {
     private var lastFreshTmapSpeedKph: Int = -1
     /** 끊김이 길어(TMAP_GAP_SCREEN_MS) 화면에 "Tmap 데이터 끊김"을 표시했는지 */
     private var isTmapGapShownOnScreen = false
+    /** 끊김 중 화면에 보여 준 상태 문구 (폰 GPS 상태가 바뀌면 문구를 바꾸고 한 줄 기록) */
+    private var shownTmapGapStatusText: String? = null
     /** Tmap 재시작 뒤 데이터가 돌아온 것을 [Tmap 재시작] 로그로 이미 남겼는지 (같은 사건을 [송신] 로그로 또 남기지 않게) */
     @Volatile private var isDataReturnLoggedByRestart = false
 
@@ -873,6 +875,7 @@ class OptechBridgeService : Service() {
             isDataReturnLoggedByRestart = false
             isSendingEmptyForGap = false
             isTmapGapShownOnScreen = false
+            shownTmapGapStatusText = null
             hasSentFreshData = true
             lastFreshSendMs = nowMs
             lastFreshTmapSpeedKph = currentTmapSpeedKph
@@ -886,17 +889,46 @@ class OptechBridgeService : Service() {
                 val isGapStarting = !isSendingEmptyForGap
                 isSendingEmptyForGap = true
                 val tmapGapMs = nowMs - lastFreshSendMs
-                if (!isTmapGapShownOnScreen && tmapGapMs >= TMAP_GAP_SCREEN_MS) {
-                    isTmapGapShownOnScreen = true
-                    BridgeLog.d("[송신] Tmap 데이터가 ${TMAP_GAP_SCREEN_MS / 1000}초 넘게 없음 → OPTECH 안전정보 해제 송신 중")
-                    val lastNaviState = BridgeStateStore.uiState.value.naviState
-                    BridgeStateStore.updateNaviState(OptechNaviState(roadName = lastNaviState.roadName))
-                    BridgeStateStore.setTmapStatus("Tmap 데이터 끊김 (안전정보 해제 송신 중)", ready = false)
-                }
+                if (tmapGapMs >= TMAP_GAP_SCREEN_MS) showLongTmapGap(tmapGapMs)
                 isGapStarting
             }
         }
         CarrotPayloadSelector.Decision.Skip -> false
+    }
+
+    /**
+     * Tmap 데이터가 TMAP_GAP_SCREEN_MS 넘게 끊겼을 때 화면 표시·기록.
+     * 폰 GPS 도 위치를 못 잡고 있으면 Tmap 도 위치가 없어 멈춘 것이므로 "GPS 신호 없음"으로 구분해 보여 준다.
+     * (2026-12-28 05:33~05:42 로그: 폰 GPS 와 Tmap 이 같은 순간 멈췄고, 폰 GPS 가 다시 잡히자 Tmap 도 돌아옴)
+     * 끊김 중 폰 GPS 가 잡히거나 끊기면 문구를 바꾸고 한 줄 남긴다 → Tmap 이 GPS 를 따라 돌아오는지 확인용.
+     */
+    private fun showLongTmapGap(tmapGapMs: Long) {
+        // 약한 신호에서 위치가 띄엄띄엄 들어와도 문구·로그가 몇 초마다 바뀌지 않게:
+        // "없음" → "잡힘"은 바로, "잡힘" → "없음"은 PHONE_GPS_LOST_MS 동안 못 받았을 때만
+        val wasPhoneGpsAlive = shownTmapGapStatusText == TMAP_GAP_STATUS_GPS_ALIVE
+        val phoneGpsFixAgeMs = gpsSpeedTracker.lastFixAgeMs()
+        val isPhoneGpsAlive = if (wasPhoneGpsAlive) {
+            phoneGpsFixAgeMs != null && phoneGpsFixAgeMs < PHONE_GPS_LOST_MS
+        } else {
+            gpsSpeedTracker.hasFreshFix()
+        }
+        val gapStatusText = if (isPhoneGpsAlive) TMAP_GAP_STATUS_GPS_ALIVE else TMAP_GAP_STATUS_GPS_LOST
+        if (!isTmapGapShownOnScreen) {
+            isTmapGapShownOnScreen = true
+            BridgeLog.d(
+                "[송신] Tmap 데이터가 ${TMAP_GAP_SCREEN_MS / 1000}초 넘게 없음 → OPTECH 안전정보 해제 송신 중 · " +
+                    gpsSpeedTracker.describeGpsStatus()
+            )
+            val lastNaviState = BridgeStateStore.uiState.value.naviState
+            BridgeStateStore.updateNaviState(OptechNaviState(roadName = lastNaviState.roadName))
+        } else if (gapStatusText != shownTmapGapStatusText) {
+            val gpsChangeText = if (isPhoneGpsAlive) "다시 잡힘" else "끊김"
+            BridgeLog.d("[위치] 폰 GPS $gpsChangeText (Tmap 데이터는 ${tmapGapMs / 1000}초째 없음) · ${gpsSpeedTracker.describeGpsStatus()}")
+        }
+        if (gapStatusText != shownTmapGapStatusText) {
+            shownTmapGapStatusText = gapStatusText
+            BridgeStateStore.setTmapStatus(gapStatusText, ready = false)
+        }
     }
 
     companion object {
@@ -925,6 +957,10 @@ class OptechBridgeService : Service() {
         private const val TMAP_GAP_LOG_MS = 3_000L
         /** Tmap 끊김 로그: 이 속도 이상이면 주행 중으로 본다 (정차 중에는 Tmap 이 원래 드물게 보냄) */
         private const val MOVING_SPEED_KPH = 10
+        private const val TMAP_GAP_STATUS_GPS_ALIVE = "Tmap 데이터 끊김 (안전정보 해제 송신 중)"
+        private const val TMAP_GAP_STATUS_GPS_LOST = "GPS 신호 없음 · 위치 잡는 중 (안전정보 해제 송신 중)"
+        /** Tmap 끊김 중 폰 GPS 를 "끊김"으로 볼 시간 (위치를 이만큼 못 받으면) */
+        private const val PHONE_GPS_LOST_MS = 10_000L
         /** Tmap 끊김: 이보다 길게 끊기면 화면에 "Tmap 데이터 끊김"을 표시하고 카메라·제한속도를 지운다 */
         private const val TMAP_GAP_SCREEN_MS = 10_000L
         /** [상세] 끊김 감시: Tmap 데이터가 이 시간 넘게 없으면 이 간격으로 폰 GPS 상태 기록 */

@@ -60,6 +60,8 @@ $ForbiddenFilePatterns = @("local.properties", "*.keystore", "*.jks", "*.apk", "
 
 # 기능을 없애며 내용만 비워 둔 소스 파일: 이 표시가 들어 있고 작은 파일이면 배포 전에 지운다
 $RemovedPlaceholderMarker = "삭제해도 됩니다"
+# 이 시간(분)보다 오래된 .git\index.lock 은 이전 작업이 남긴 것으로 보고 지운다 (실행 중인 git 이 없을 때만)
+$StaleGitLockMinutes = 5
 $SourceDirectory = Join-Path $ProjectDir "app\src"
 
 # ─────────────────────────────────────────────────────────────
@@ -77,6 +79,22 @@ function Invoke-Git {
         Stop-Deploy "git $($GitArguments -join ' ') 실패`n$($gitOutput -join "`n")"
     }
     return $gitOutput
+}
+
+# 이전 git 작업이 비정상으로 끝나(또는 Google Drive 동기화 중 끊겨) 남은 .git\index.lock 정리.
+# git 이 하나도 실행 중이 아니고 잠금 파일이 몇 분 넘게 지난 경우에만 지운다.
+function Remove-StaleGitLock {
+    $gitIndexLockFile = Join-Path $ProjectDir ".git\index.lock"
+    if (-not (Test-Path $gitIndexLockFile)) { return }
+    $lockAgeMinutes = ((Get-Date) - (Get-Item $gitIndexLockFile).LastWriteTime).TotalMinutes
+    $runningGitProcesses = @(Get-Process -Name "git" -ErrorAction SilentlyContinue)
+    if ($runningGitProcesses.Count -eq 0 -and $lockAgeMinutes -ge $StaleGitLockMinutes) {
+        Remove-Item $gitIndexLockFile -Force
+        Write-Note ("이전 git 작업이 남긴 잠금 파일(.git\index.lock, {0:N0}분 전)을 지웠습니다" -f $lockAgeMinutes)
+        return
+    }
+    Stop-Deploy ("git 잠금 파일(.git\index.lock)이 있습니다. 다른 git 작업(Android Studio 등)이 끝난 뒤 다시 실행하세요`n" +
+                 "  실행 중인 git 이 없는데도 계속 나오면 지우세요: Remove-Item `"$gitIndexLockFile`"")
 }
 
 function Test-CommandExists([string]$CommandName) {
@@ -266,6 +284,7 @@ if (-not $SkipBuild) {
 # 4. 커밋
 # ─────────────────────────────────────────────────────────────
 Write-Step "커밋"
+Remove-StaleGitLock
 Invoke-Git add -A | Out-Null
 
 # 올라가면 안 되는 파일이 스테이징됐으면 중단
