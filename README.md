@@ -48,6 +48,7 @@ app/src/main/java/com/optech/safedrivebridge/
 ├─ BridgeStateStore.kt        화면 공유 상태(StateFlow)
 ├─ BridgeSummary.kt           PIP 창·위젯이 함께 쓰는 요약 문구
 ├─ BridgeWidgetProvider.kt    홈 화면 위젯: 시스템 알림, 버튼 누름 처리
+├─ WidgetStartActivity.kt     위젯 시작 버튼: 화면 없이 바로 시작 / 앱이 꺼져 있으면 화면 열기
 ├─ BridgeWidgetUpdater.kt     홈 화면 위젯: 그리기, 갱신 간격, 앱이 죽었을 때 되돌리기
 ├─ BridgePrefs.kt             설정 저장
 ├─ BridgeLog.kt               로그 (logcat + 파일)
@@ -97,7 +98,8 @@ $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 
 - PIP 창과 같은 내용: 연결 상태 점 · 제한속도 · 카메라 속도와 거리 · 도로명
 - 처음 크기는 4×1 이고, 세로로 늘리면 글자가 큰 모양으로 바뀝니다.
-- 버튼: 시작/중지, 앱 종료. 시작은 Tmap 이 앱 화면에서 돌아야 해서 앱이 열립니다. 위젯의 다른 곳을 누르면 앱이 열립니다.
+- 버튼: 시작/중지, 앱 종료. 위젯의 다른 곳을 누르면 앱이 열립니다.
+- 시작: 앱이 백그라운드에 떠 있으면 화면을 열지 않고 바로 시작합니다. 앱이 꺼져 있으면 Tmap 을 켜야 해서 앱 화면이 잠깐 열렸다가 홈 화면으로 돌아갑니다. (그 사이 화면을 만지거나 안내 창이 떠 있으면 앱 화면에 남음)
 - 송신 중 최대 1초에 한 번 갱신하고, 화면이 꺼져 있으면 쉬었다가 켜지면 다시 그립니다.
 - 앱이 비정상 종료되면 1~2분 안에 "중지됨"으로 바뀝니다. (예전 제한속도가 남지 않게)
 - PIP 대신 위젯만 쓰려면 설정의 "앱에서 나갈 때"를 백그라운드로 바꾸세요.

@@ -40,6 +40,13 @@ object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
     @Volatile
     var tmapRestartHandler: (() -> Boolean)? = null
 
+    /**
+     * 위젯 → 화면 쪽 "화면을 열지 않고 송신 시작" 요청 처리기. MainActivity 가 살아 있는 동안 등록해 둔다.
+     * 돌려주는 값: 시작했는지 (Tmap 이 아직 준비되지 않아 화면을 열어야 하면 false)
+     */
+    @Volatile
+    var widgetStartHandler: (() -> Boolean)? = null
+
     fun register(application: Application) {
         if (isRegistered) return
         isRegistered = true

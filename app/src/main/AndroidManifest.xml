@@ -48,6 +48,15 @@
             android:label="설정"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|density|uiMode|locale|layoutDirection|fontScale" />
 
+        <!-- 위젯의 시작 버튼을 받는 보이지 않는 화면 (앱 화면·최근 앱 목록과 섞이지 않게 따로 둔다) -->
+        <activity
+            android:name=".WidgetStartActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <service
             android:name=".OptechBridgeService"
             android:exported="false"

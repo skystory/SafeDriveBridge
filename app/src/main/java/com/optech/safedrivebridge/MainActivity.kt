@@ -67,6 +67,12 @@ class MainActivity : AppCompatActivity() {
     /** 서비스 → 화면 요청 처리기 (onDestroy 에서 자기 것일 때만 내려놓으려고 참조를 둔다) */
     private val appExitRequestHandler: (String?) -> Unit = { _ -> exitApp(exitLogMessage = null) }
     private val tmapSafeDriveRestartHandler: () -> Boolean = { restartTmapSafeDrive() }
+    private val widgetStartHandler: () -> Boolean = { startWithoutScreen() }
+
+    /** 위젯에서 시작해 화면이 잠깐 열린 상태: Tmap 안전운전이 시작되면 홈 화면으로 돌아간다 (화면을 만지면 취소) */
+    private var isReturnHomePending = false
+    /** 위젯 시작 뒤 홈으로 돌아갈 때는 PIP 로 바뀌지 않게 한다 (다시 화면을 열면 원래대로) */
+    private var isAutoPipSuppressed = false
     /** 배터리 "제한 없음" 설정 화면을 열어 둔 상태 (돌아오면 결과 확인) */
     private var isWaitingBatterySettingResult = false
     /** 위치 권한 설정 화면(앱 정보)을 열어 둔 상태 (돌아오면 결과 확인) */
@@ -161,6 +167,7 @@ class MainActivity : AppCompatActivity() {
         AppLifecycleMonitor.register(application)
         AppLifecycleMonitor.exitRequestHandler = appExitRequestHandler
         AppLifecycleMonitor.tmapRestartHandler = tmapSafeDriveRestartHandler
+        AppLifecycleMonitor.widgetStartHandler = widgetStartHandler
 
         // 다크 모드 전환 등으로 화면이 다시 만들어졌으면 남아 있는 Tmap 지도 화면을 다시 잡는다
         // (Tmap 자동 재시작·종료 때 stopDrive 가 이 참조를 쓴다)
@@ -184,10 +191,12 @@ class MainActivity : AppCompatActivity() {
         // (둘 다 백그라운드에서 Tmap 안전정보·GPS 가 멈추는 원인)
         if (savedInstanceState == null) checkBatteryUnrestrictedOnLaunch()
 
+        val isWidgetStart = savedInstanceState == null && isStartRequestedByWidget(intent)
         if (prefs.tmapApiKey.isEmpty()) {
             // 처음 실행(키 없음)이면 바로 설정 화면으로 안내. 화면 회전 등 재생성 때는 다시 열지 않음
             if (savedInstanceState == null) openSettingsForApiKey()
-        } else if (prefs.autoStartOnLaunch || (savedInstanceState == null && isStartRequestedByWidget(intent))) {
+        } else if (prefs.autoStartOnLaunch || isWidgetStart) {
+            if (isWidgetStart) requestReturnHomeAfterStart()
             checkPermissionsAndStart()
         }
     }
@@ -197,7 +206,56 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         if (isExitingApp || !isStartRequestedByWidget(intent)) return
         if (BridgeStateStore.uiState.value.isServiceRunning) return
+        if (prefs.tmapApiKey.isNotEmpty()) requestReturnHomeAfterStart()
         startByUserRequest()
+    }
+
+    /**
+     * 위젯 시작: 앱이 백그라운드에 떠 있고 Tmap 이 이미 준비돼 있으면 화면을 열지 않고 송신만 다시 시작한다.
+     * @return 시작했으면(이미 송신 중이어도) true, 화면을 열어야 하면 false
+     */
+    private fun startWithoutScreen(): Boolean {
+        if (isExitingApp || isFinishing || isDestroyed) return false
+        if (BridgeStateStore.uiState.value.isServiceRunning) return true
+        val appKey = prefs.tmapApiKey
+        val isTmapReady = appKey.isNotEmpty() && initializedApiKey == appKey && navigationFragment != null
+        if (!isTmapReady || !isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)) return false
+        return try {
+            startBridgeFlow()
+            BridgeLog.d("[위젯] 화면을 열지 않고 송신 시작")
+            true
+        } catch (startError: Exception) {
+            BridgeLog.d("[위젯] 화면 없이 시작 실패 → 앱 화면을 엽니다: ${startError.message}")
+            false
+        }
+    }
+
+    /** 위젯에서 시작해 화면이 열렸을 때: Tmap 안전운전이 시작되면 홈 화면으로 돌아가도록 표시 */
+    private fun requestReturnHomeAfterStart() {
+        isReturnHomePending = true
+        Toast.makeText(this, "Tmap 을 켜는 중입니다. 시작되면 홈 화면으로 돌아갑니다.", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Tmap 안전운전을 시작한 뒤 부른다. 안내 창이 떠 있거나 사용자가 화면을 만졌으면 돌아가지 않는다 */
+    private fun returnHomeIfPending() {
+        if (!isReturnHomePending) return
+        binding.root.postDelayed({
+            val canReturnHome = isReturnHomePending && !isFinishing && !isDestroyed &&
+                hasWindowFocus() && !isInPictureInPictureMode &&
+                BridgeStateStore.uiState.value.isServiceRunning
+            isReturnHomePending = false
+            if (!canReturnHome) return@postDelayed
+            isAutoPipSuppressed = true
+            updatePipParams()
+            BridgeLog.d("[위젯] 시작 완료 → 홈 화면으로 돌아감")
+            moveTaskToBack(true)
+        }, RETURN_HOME_DELAY_MS)
+    }
+
+    /** 사용자가 화면을 만지면 앱을 쓰려는 것이므로 홈으로 돌려보내지 않는다 */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        isReturnHomePending = false
     }
 
     /** 위젯의 시작 버튼으로 열렸는지 (최근 앱 목록에서 다시 열 때 예전 요청이 되살아난 경우는 제외) */
@@ -222,6 +280,9 @@ class MainActivity : AppCompatActivity() {
         }
         if (AppLifecycleMonitor.tmapRestartHandler === tmapSafeDriveRestartHandler) {
             AppLifecycleMonitor.tmapRestartHandler = null
+        }
+        if (AppLifecycleMonitor.widgetStartHandler === widgetStartHandler) {
+            AppLifecycleMonitor.widgetStartHandler = null
         }
         try {
             unregisterReceiver(pipActionReceiver)
@@ -375,6 +436,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isOpeningOwnScreen = false
+        isAutoPipSuppressed = false
         updatePipParams()
         // 설정에서 "앱에서 나갈 때"를 바꾸고 돌아왔을 수 있으므로 버튼 문구를 다시 맞춘다
         updateLeaveButtonText()
@@ -468,6 +530,7 @@ class MainActivity : AppCompatActivity() {
 
         if (initializedApiKey == appKey && navigationFragment != null) {
             BridgeStateStore.setTmapStatus("안전운전 실행 중", ready = true)
+            returnHomeIfPending()
             return
         }
         if (isInitializingSdk) return
@@ -490,6 +553,8 @@ class MainActivity : AppCompatActivity() {
             override fun onFail(errorCode: Int, errorMsg: String?) {
                 isInitializingSdk = false
                 runOnUiThread {
+                    // 실패 내용을 볼 수 있게 화면에 남는다
+                    isReturnHomePending = false
                     BridgeStateStore.setTmapStatus("초기화 실패 ($errorCode: ${errorMsg ?: "오류"})", ready = false)
                     Toast.makeText(
                         this@MainActivity,
@@ -536,6 +601,7 @@ class MainActivity : AppCompatActivity() {
                     frag.startSafeDrive()
                 } catch (_: Exception) {
                 }
+                returnHomeIfPending()
             }
         }, 800L)
     }
@@ -784,7 +850,7 @@ class MainActivity : AppCompatActivity() {
             .setAspectRatio(Rational(16, 9))
             .setActions(buildPipActions(isServiceRunning))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val shouldAutoEnter = prefs.autoPipOnLeave && BridgeStateStore.uiState.value.isServiceRunning
+            val shouldAutoEnter = prefs.autoPipOnLeave && !isAutoPipSuppressed && BridgeStateStore.uiState.value.isServiceRunning
             builder.setAutoEnterEnabled(shouldAutoEnter)
         }
         return builder.build()
@@ -835,6 +901,7 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             !isOpeningOwnScreen &&
             prefs.autoPipOnLeave &&
+            !isAutoPipSuppressed &&
             BridgeStateStore.uiState.value.isServiceRunning &&
             !isInPictureInPictureMode
         ) {
@@ -1071,6 +1138,8 @@ class MainActivity : AppCompatActivity() {
         private const val TMAP_RESTART_DELAY_MS = 1_500L
         private const val EXIT_LOG_USER = "[앱] 사용자 종료"
 
+        /** 위젯에서 시작했을 때 Tmap 안전운전 시작 후 홈 화면으로 돌아가기까지 기다리는 시간 */
+        private const val RETURN_HOME_DELAY_MS = 1_500L
         /** 홈 화면 위젯의 시작 버튼: 화면을 열면서 송신 시작 */
         const val ACTION_START_BRIDGE = "com.optech.safedrivebridge.action.START_BRIDGE"
 

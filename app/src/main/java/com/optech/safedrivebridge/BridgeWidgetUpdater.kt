@@ -161,25 +161,24 @@ object BridgeWidgetUpdater {
 
     // ───────────── 누름 동작 ─────────────
 
-    private fun openAppPendingIntent(appContext: Context): PendingIntent =
-        activityPendingIntent(appContext, REQUEST_CODE_OPEN_APP, launchAction = null)
+    private fun openAppPendingIntent(appContext: Context): PendingIntent {
+        val openAppIntent = Intent(appContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return PendingIntent.getActivity(appContext, REQUEST_CODE_OPEN_APP, openAppIntent, PENDING_INTENT_FLAGS)
+    }
 
-    /** 시작은 앱 화면을 열어서 한다 (Tmap 안전운전이 앱 화면의 지도에서 돌기 때문) */
-    private fun startPendingIntent(appContext: Context): PendingIntent =
-        activityPendingIntent(appContext, REQUEST_CODE_START, launchAction = MainActivity.ACTION_START_BRIDGE)
+    /** 시작: 앱이 떠 있으면 화면 없이 바로, 꺼져 있으면 앱 화면을 잠깐 열어 시작 (WidgetStartActivity 가 고름) */
+    private fun startPendingIntent(appContext: Context): PendingIntent {
+        val startIntent = Intent(appContext, WidgetStartActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return PendingIntent.getActivity(appContext, REQUEST_CODE_START, startIntent, PENDING_INTENT_FLAGS)
+    }
 
     private fun stopPendingIntent(appContext: Context): PendingIntent =
         widgetBroadcastPendingIntent(appContext, REQUEST_CODE_STOP, BridgeWidgetProvider.ACTION_WIDGET_STOP)
 
     private fun exitPendingIntent(appContext: Context): PendingIntent =
         widgetBroadcastPendingIntent(appContext, REQUEST_CODE_EXIT, BridgeWidgetProvider.ACTION_WIDGET_EXIT)
-
-    private fun activityPendingIntent(appContext: Context, requestCode: Int, launchAction: String?): PendingIntent {
-        val launchIntent = Intent(appContext, MainActivity::class.java)
-            .setAction(launchAction)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        return PendingIntent.getActivity(appContext, requestCode, launchIntent, PENDING_INTENT_FLAGS)
-    }
 
     private fun widgetBroadcastPendingIntent(appContext: Context, requestCode: Int, broadcastAction: String): PendingIntent {
         val broadcastIntent = Intent(appContext, BridgeWidgetProvider::class.java).setAction(broadcastAction)
