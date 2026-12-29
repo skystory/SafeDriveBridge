@@ -1,4 +1,7 @@
 <resources>
     <!-- 화면에 보이는 앱 이름 (런처, 앱 상단 제목, 알림 제목) -->
     <string name="app_name">safedrive</string>
+    <!-- 홈 화면 위젯 고르는 화면에 보이는 이름과 설명 -->
+    <string name="widget_label">safedrive 안전운전</string>
+    <string name="widget_description">제한속도 · 카메라 · OPTECH 연결 상태 (PIP 창과 같은 내용)</string>
 </resources>

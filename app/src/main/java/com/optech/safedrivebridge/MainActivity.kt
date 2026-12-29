@@ -174,6 +174,8 @@ class MainActivity : AppCompatActivity() {
         registerBackKeyExitDialog()
         observeUiState()
 
+        BridgeWidgetUpdater.startWatching(this)
+
         // 새 버전 안내 (GitHub 최신 릴리스 확인) — 화면 회전 등 재생성 때는 다시 확인하지 않음
         appUpdateManager = AppUpdateManager(this, prefs)
         if (savedInstanceState == null) appUpdateManager.checkOnLaunch()
@@ -185,9 +187,31 @@ class MainActivity : AppCompatActivity() {
         if (prefs.tmapApiKey.isEmpty()) {
             // 처음 실행(키 없음)이면 바로 설정 화면으로 안내. 화면 회전 등 재생성 때는 다시 열지 않음
             if (savedInstanceState == null) openSettingsForApiKey()
-        } else if (prefs.autoStartOnLaunch) {
+        } else if (prefs.autoStartOnLaunch || (savedInstanceState == null && isStartRequestedByWidget(intent))) {
             checkPermissionsAndStart()
         }
+    }
+
+    /** 앱이 이미 떠 있을 때 위젯에서 시작을 누른 경우 */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (isExitingApp || !isStartRequestedByWidget(intent)) return
+        if (BridgeStateStore.uiState.value.isServiceRunning) return
+        startByUserRequest()
+    }
+
+    /** 위젯의 시작 버튼으로 열렸는지 (최근 앱 목록에서 다시 열 때 예전 요청이 되살아난 경우는 제외) */
+    private fun isStartRequestedByWidget(launchIntent: Intent?): Boolean =
+        launchIntent?.action == ACTION_START_BRIDGE &&
+            (launchIntent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+
+    /** 시작 버튼(화면·위젯): 키가 없으면 설정 화면으로, 있으면 권한 확인 후 시작 */
+    private fun startByUserRequest() {
+        if (prefs.tmapApiKey.isEmpty()) {
+            openSettingsForApiKey()
+            return
+        }
+        checkPermissionsAndStart()
     }
 
     override fun onDestroy() {
@@ -206,6 +230,8 @@ class MainActivity : AppCompatActivity() {
         // super.onDestroy() 에서 지도 화면(NavigationFragment)이 먼저 정리된다
         super.onDestroy()
         navigationFragment = null
+        // 화면이 사라졌으므로 위젯의 종료 버튼 표시를 맞춘다
+        BridgeWidgetUpdater.refresh(this)
         if (isExitingApp) finishTmapSdkAndProcess(isSdkInitialized = !isClosingRightAfterExit)
     }
 
@@ -376,15 +402,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupButtons() {
         binding.btnStartStop.setOnClickListener {
             val state = BridgeStateStore.uiState.value
-            if (state.isServiceRunning) {
-                stopBridgeFlow()
-            } else {
-                if (prefs.tmapApiKey.isEmpty()) {
-                    openSettingsForApiKey()
-                    return@setOnClickListener
-                }
-                checkPermissionsAndStart()
-            }
+            if (state.isServiceRunning) stopBridgeFlow() else startByUserRequest()
         }
 
         // 설정 "앱에서 나갈 때"에 따라 PIP 전환 / 백그라운드 전환
@@ -872,14 +890,17 @@ class MainActivity : AppCompatActivity() {
             binding.btnStartStop.setBackgroundColor(ContextCompat.getColor(this, R.color.accent_green))
         }
 
-        // 연결 상태 배지: 초록 = 수신 확인, 주황 = 기기 발견(수신 미확인), 회색 = 기기 없음
-        val connDotRes = when {
-            ui.optechReceiveConfirmed -> R.drawable.bg_dot_green
-            ui.optechConnected        -> R.drawable.bg_dot_amber
-            else                      -> R.drawable.bg_dot_gray
-        }
-        binding.vConnDot.setBackgroundResource(connDotRes)
+        // PIP 창 (홈 화면 위젯과 같은 문구를 쓴다)
+        val bridgeSummary = BridgeSummary.from(ui)
+        val connDotRes = bridgeSummary.optechLinkLevel.dotDrawableRes
         binding.vPipConnDot.setBackgroundResource(connDotRes)
+        binding.tvPipStatus.text     = bridgeSummary.optechStatusText
+        binding.tvPipRoadLimit.text  = bridgeSummary.roadLimitText
+        binding.tvPipCameraMain.text = bridgeSummary.cameraText
+        binding.tvPipRoadName.text   = bridgeSummary.roadText
+
+        // 연결 상태 배지: 초록 = 수신 확인, 주황 = 기기 발견(수신 미확인), 회색 = 기기 없음
+        binding.vConnDot.setBackgroundResource(connDotRes)
 
         val onroadSuffix = if (ui.optechOnroad) " · 주행중" else ""
         binding.tvOptechStatus.text = when {
@@ -904,9 +925,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 도로/안전정보
-        val limitText = if (navi.roadLimitSpeed > 0) navi.roadLimitSpeed.toString() else "--"
-        binding.tvRoadLimit.text = limitText
-        binding.tvPipRoadLimit.text = limitText
+        binding.tvRoadLimit.text = bridgeSummary.roadLimitText
 
         val roadNameDisplay = navi.roadName.ifBlank { "-" }
         val drivingConditionSuffix = when {
@@ -918,35 +937,16 @@ class MainActivity : AppCompatActivity() {
         binding.tvRoadName.text = "도로명: $roadNameDisplay$drivingConditionSuffix"
 
         if (navi.hasCamera) {
-            val typeLabel = OptechNaviState.sdiTypeLabel(navi.sdiType)
-            val spdText = if (navi.sdiType == 22) "35km" else "${navi.sdiSpeedLimit}km"
-            val distText = formatDist(navi.sdiDist)
-            binding.tvCameraInfo.text = "$typeLabel · $spdText · $distText"
-            binding.tvPipCameraMain.text = "$spdText · $distText"
+            binding.tvCameraInfo.text = "${OptechNaviState.sdiTypeLabel(navi.sdiType)} · ${bridgeSummary.cameraText}"
         } else {
             binding.tvCameraInfo.text = "단속/방지턱: 없음"
-            binding.tvPipCameraMain.text = "카메라 없음"
         }
 
         binding.tvSectionInfo.text = if (navi.sdiBlockDist > 0) {
             val blkSpd = if (navi.sdiBlockSpeed > 0) "${navi.sdiBlockSpeed}km/h · " else ""
-            "구간단속: $blkSpd${formatDist(navi.sdiBlockDist)} 남음"
+            "구간단속: $blkSpd${BridgeSummary.formatDistance(navi.sdiBlockDist)} 남음"
         } else {
             "구간단속: 없음"
-        }
-
-        // PIP 상태 텍스트
-        binding.tvPipStatus.text = if (ui.optechReceiveConfirmed) {
-            "OPTECH 수신 확인 (${ui.sentPacketCount})"
-        } else if (ui.optechConnected) {
-            "OPTECH 미확인 (${ui.sentPacketCount})"
-        } else if (ui.isServiceRunning) {
-            "OPTECH 대기 (${ui.sentPacketCount})"
-        } else {
-            "중지됨"
-        }
-        binding.tvPipRoadName.text = navi.roadName.ifBlank {
-            if (ui.isServiceRunning) "Tmap 안전운전 송신 중" else "대기 중"
         }
 
         // PIP 시작/중지 아이콘은 서비스 상태가 바뀔 때만 갱신 (패킷마다 갱신하지 않음)
@@ -1051,14 +1051,6 @@ class MainActivity : AppCompatActivity() {
         return if (silentMs >= TMAP_SILENT_SHOW_MS) silentMs / 1000 else null
     }
 
-    private fun formatDist(meters: Int): String {
-        return if (meters >= 1000) {
-            String.format("%.1fkm", meters / 1000.0)
-        } else {
-            "${meters}m"
-        }
-    }
-
     companion object {
         /**
          * 화면: Tmap 새 데이터가 이만큼 없으면 "N초째 없음"을 보여 준다.
@@ -1078,6 +1070,9 @@ class MainActivity : AppCompatActivity() {
         /** Tmap 재시작: 주행 중지 후 안전운행을 다시 시작하기까지 기다리는 시간 */
         private const val TMAP_RESTART_DELAY_MS = 1_500L
         private const val EXIT_LOG_USER = "[앱] 사용자 종료"
+
+        /** 홈 화면 위젯의 시작 버튼: 화면을 열면서 송신 시작 */
+        const val ACTION_START_BRIDGE = "com.optech.safedrivebridge.action.START_BRIDGE"
 
         private const val ACTION_PIP_TOGGLE = "com.optech.safedrivebridge.action.PIP_TOGGLE"
         private const val ACTION_PIP_EXIT   = "com.optech.safedrivebridge.action.PIP_EXIT"

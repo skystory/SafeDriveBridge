@@ -10,6 +10,7 @@ Tmap 의 안전운전 정보(과속카메라·구간단속·과속방지턱·도
 - OPTECH **수신 확인** 표시 (수신부가 폰 IP 로 비콘을 직접 보내는지로 판별)
 - 송신 네트워크 선택: 자동 / Wi-Fi / 핫스팟 (안드로이드 오토 Wi-Fi + 핫스팟 동시 사용 대응)
 - PIP 모드 (시작/중지·종료 버튼), 상태바 겹침 처리
+- [홈 화면 위젯](#홈-화면-위젯) (PIP 창과 같은 내용과 버튼)
 - 설정: App Key 연동 테스트, 이동식 카메라 제외, 후면 단속 카메라 감속, Tmap 음성 음소거, 자동 PIP/자동 시작
 - 차량 연동(선택): 헤드유닛 [SafeDriveCarSender](#차량-연동-safedrivecarsender) 의 차량 GPS·차속을 받아 화면 표시 + 거리 보정
 - 로그 기록(선택) 및 로그 파일 다운로드
@@ -45,6 +46,9 @@ app/src/main/java/com/optech/safedrivebridge/
 ├─ TmapCarAwareLocationProvider.kt  Tmap 위치 제공자 (폰 GPS, 없으면 차량 GPS)
 ├─ TmapLocationSourceSelector.kt    폰 GPS / 차량 GPS 선택 판단
 ├─ BridgeStateStore.kt        화면 공유 상태(StateFlow)
+├─ BridgeSummary.kt           PIP 창·위젯이 함께 쓰는 요약 문구
+├─ BridgeWidgetProvider.kt    홈 화면 위젯: 시스템 알림, 버튼 누름 처리
+├─ BridgeWidgetUpdater.kt     홈 화면 위젯: 그리기, 갱신 간격, 앱이 죽었을 때 되돌리기
 ├─ BridgePrefs.kt             설정 저장
 ├─ BridgeLog.kt               로그 (logcat + 파일)
 ├─ AppUpdateChecker.kt        GitHub 최신 릴리스 확인, 버전 비교
@@ -87,6 +91,16 @@ $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 1. 설정에서 **Tmap App Key** 입력 → "연동 테스트" → 저장 (발급은 위 [Tmap App Key 발급 방법](#tmap-app-key-발급-방법) 참고)
 2. OPTECH 기기를 폰 핫스팟 또는 같은 Wi-Fi 에 연결
 3. "시작" → 연결 점이 🟢 "수신 확인됨" 이면 정상
+
+## 홈 화면 위젯
+홈 화면 빈 곳 길게 누르기 → **위젯** → **safedrive** → 원하는 곳에 놓기
+
+- PIP 창과 같은 내용: 연결 상태 점 · 제한속도 · 카메라 속도와 거리 · 도로명
+- 처음 크기는 4×1 이고, 세로로 늘리면 글자가 큰 모양으로 바뀝니다.
+- 버튼: 시작/중지, 앱 종료. 시작은 Tmap 이 앱 화면에서 돌아야 해서 앱이 열립니다. 위젯의 다른 곳을 누르면 앱이 열립니다.
+- 송신 중 최대 1초에 한 번 갱신하고, 화면이 꺼져 있으면 쉬었다가 켜지면 다시 그립니다.
+- 앱이 비정상 종료되면 1~2분 안에 "중지됨"으로 바뀝니다. (예전 제한속도가 남지 않게)
+- PIP 대신 위젯만 쓰려면 설정의 "앱에서 나갈 때"를 백그라운드로 바꾸세요.
 
 ## 차량 연동 (SafeDriveCarSender)
 헤드유닛(NEMESIS)에 **SafeDriveCarSender** 패키지를 설치하면

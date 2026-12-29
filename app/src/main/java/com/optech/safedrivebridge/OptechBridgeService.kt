@@ -176,6 +176,7 @@ class OptechBridgeService : Service() {
         createNotificationChannel()
         startAsForeground()
         acquireWakeLock()
+        BridgeWidgetUpdater.startWatching(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -183,9 +184,9 @@ class OptechBridgeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        // 알림의 "앱 종료": 화면이 있으면 화면의 완전 종료, 없으면 서비스가 직접 정리
+        // 알림·위젯의 "앱 종료": 화면이 있으면 화면의 완전 종료, 없으면 서비스가 직접 정리
         if (intent?.action == ACTION_EXIT_APP) {
-            BridgeLog.d("[앱] 알림에서 앱 종료")
+            BridgeLog.d("[앱] ${intent.getStringExtra(EXTRA_EXIT_SOURCE_LABEL) ?: "알림"}에서 앱 종료")
             requestAppExit(exitReason = null)
             return START_NOT_STICKY
         }
@@ -298,6 +299,8 @@ class OptechBridgeService : Service() {
         } catch (_: Exception) {
         }
         BridgeStateStore.setServiceRunning(false)
+        // 앱 종료면 곧 프로세스가 끝나므로 위젯을 기다리지 않고 바로 "중지됨"으로 바꾼다
+        BridgeWidgetUpdater.refresh(this)
         super.onDestroy()
     }
 
@@ -994,6 +997,8 @@ class OptechBridgeService : Service() {
         const val ACTION_STOP = "com.optech.safedrivebridge.action.STOP"
         /** 알림의 "앱 종료" */
         const val ACTION_EXIT_APP = "com.optech.safedrivebridge.action.EXIT_APP"
+        /** 앱 종료를 누른 곳 (로그용, 없으면 알림) */
+        private const val EXTRA_EXIT_SOURCE_LABEL = "exit_source_label"
 
         fun start(context: Context) {
             val intent = Intent(context, OptechBridgeService::class.java)
@@ -1006,6 +1011,15 @@ class OptechBridgeService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, OptechBridgeService::class.java))
+        }
+
+        /** 송신 중일 때 앱 완전 종료 요청 (위젯의 종료 버튼). 알림의 "앱 종료"와 같은 처리 */
+        fun requestExit(context: Context, exitSourceLabel: String) {
+            context.startService(
+                Intent(context, OptechBridgeService::class.java)
+                    .setAction(ACTION_EXIT_APP)
+                    .putExtra(EXTRA_EXIT_SOURCE_LABEL, exitSourceLabel)
+            )
         }
     }
 }

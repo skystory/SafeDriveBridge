@@ -53,6 +53,19 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- 홈 화면 위젯 (시스템과 이 앱만 부를 수 있게 외부에 열지 않는다) -->
+        <receiver
+            android:name=".BridgeWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/bridge_widget_info" />
+        </receiver>
+
         <!-- 업데이트 APK 를 설치 화면에 넘기는 FileProvider -->
         <provider
             android:name=".UpdateFileProvider"

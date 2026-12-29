@@ -18,6 +18,8 @@ local.properties
 # 서명 키 (공유 금지)
 *.keystore
 *.jks
+keystore.properties
+release-cert-sha256.txt
 
 # 빌드 산출물 / 압축본
 *.apk
