@@ -86,6 +86,69 @@ class BridgePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_START, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_START, value).apply()
 
+    /**
+     * 차량 데이터 받기 (헤드유닛 NEMESIS 패키지 SafeDriveCarSender 가 UDP 7726 으로 보내는 차량 GPS·차속).
+     * 켜면 Tmap 속도가 없거나 차속과 10km/h 이상 차이 날 때 카메라 거리 보정·제한속도 변화 판단에 차속을 쓴다. 기본은 끔.
+     * 끔 → 켬으로 바꾸면 "켠 뒤 받았는지" 확인을 처음부터 다시 한다. (turnOffCarDataIfNeverReceived 참고)
+     */
+    var receiveCarData: Boolean
+        get() = prefs.getBoolean(KEY_RECEIVE_CAR_DATA, false)
+        set(value) {
+            val wasReceiveCarDataEnabled = receiveCarData
+            val prefsEditor = prefs.edit().putBoolean(KEY_RECEIVE_CAR_DATA, value)
+            if (value && !wasReceiveCarDataEnabled) {
+                prefsEditor
+                    .putBoolean(KEY_CAR_DATA_LISTENED_SINCE_ENABLED, false)
+                    .putBoolean(KEY_CAR_DATA_RECEIVED_SINCE_ENABLED, false)
+            }
+            prefsEditor.apply()
+        }
+
+    /** 헤드유닛 패키지에서 한 번이라도 받은 적 있는지. 받은 뒤로는 켤 때 패키지 설치 안내를 띄우지 않는다 */
+    val hasEverReceivedCarData: Boolean
+        get() = prefs.getBoolean(KEY_CAR_DATA_EVER_RECEIVED, false)
+
+    /** "차량 데이터 받기"를 켠 뒤 받기 포트를 실제로 열었는지 (받아 볼 기회가 있었는지) */
+    val hasListenedCarDataSinceEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CAR_DATA_LISTENED_SINCE_ENABLED, false)
+
+    /** "차량 데이터 받기"를 켠 뒤 헤드유닛 패키지에서 한 번이라도 받았는지 */
+    val hasReceivedCarDataSinceEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CAR_DATA_RECEIVED_SINCE_ENABLED, false)
+
+    /** 받기 포트를 열 때마다 호출. 이미 기록돼 있으면 쓰지 않는다 */
+    fun markCarDataListenStarted() {
+        if (hasListenedCarDataSinceEnabled) return
+        prefs.edit().putBoolean(KEY_CAR_DATA_LISTENED_SINCE_ENABLED, true).apply()
+    }
+
+    /**
+     * 헤드유닛 패키지에서 받을 때마다 호출 (0.2초마다 오지만 이미 기록돼 있으면 읽기만 한다).
+     * @return 처음 받은 것이면 true (설치 안내를 이제 그만 띄움)
+     */
+    fun markCarDataReceived(): Boolean {
+        val isFirstEverReceive = !hasEverReceivedCarData
+        if (!isFirstEverReceive && hasReceivedCarDataSinceEnabled && hasListenedCarDataSinceEnabled) return false
+        prefs.edit()
+            .putBoolean(KEY_CAR_DATA_EVER_RECEIVED, true)
+            .putBoolean(KEY_CAR_DATA_LISTENED_SINCE_ENABLED, true)
+            .putBoolean(KEY_CAR_DATA_RECEIVED_SINCE_ENABLED, true)
+            .apply()
+        return isFirstEverReceive
+    }
+
+    /**
+     * 앱을 켤 때 한 번: "차량 데이터 받기"를 켠 뒤 받기 포트를 열었는데 헤드유닛에서 한 번도 못 받았으면 끈다.
+     * (패키지를 설치하지 않았거나 차량 Wi-Fi 에 연결하지 않은 채 켜 둔 경우)
+     * @return 이번에 껐으면 true
+     */
+    fun turnOffCarDataIfNeverReceived(): Boolean {
+        if (!receiveCarData) return false
+        if (!hasListenedCarDataSinceEnabled || hasReceivedCarDataSinceEnabled) return false
+        receiveCarData = false
+        return true
+    }
+
     companion object {
         private const val PREFS_NAME = "safe_drive_bridge_prefs"
         private const val KEY_TMAP_API_KEY = "tmap_api_key"
@@ -102,6 +165,10 @@ class BridgePrefs(context: Context) {
         private const val KEY_AUTO_RESTART_TMAP = "auto_restart_tmap_when_stalled"
         private const val KEY_LAST_EXIT_REQUESTED_MS = "last_exit_requested_ms"
         private const val KEY_SKIPPED_UPDATE_VERSION = "skipped_update_version"
+        private const val KEY_RECEIVE_CAR_DATA = "receive_car_data"
+        private const val KEY_CAR_DATA_EVER_RECEIVED = "car_data_ever_received"
+        private const val KEY_CAR_DATA_LISTENED_SINCE_ENABLED = "car_data_listened_since_enabled"
+        private const val KEY_CAR_DATA_RECEIVED_SINCE_ENABLED = "car_data_received_since_enabled"
 
         /** 종료 후 이 시간 안에 다시 열리면 시스템이 띄운 것으로 보고 바로 닫는다 */
         const val RELAUNCH_BLOCK_AFTER_EXIT_MS = 2_000L

@@ -17,6 +17,7 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Observer
@@ -65,6 +66,8 @@ class OptechBridgeService : Service() {
      */
     @Volatile private var staleEdcBundle: Bundle? = null
     private lateinit var gpsSpeedTracker: GpsSpeedTracker
+    /** 헤드유닛 SafeDriveCarSender 의 차량 GPS·차속 받기 (설정 "차량 데이터 받기"를 켰을 때만 포트를 엶) */
+    private lateinit var carDataReceiver: CarDataReceiver
 
     /** Tmap 데이터가 끊겨 OPTECH 에 빈 값(안전정보 해제)을 보내는 중인지 — 로그용 */
     private var isSendingEmptyForGap = false
@@ -143,10 +146,11 @@ class OptechBridgeService : Service() {
                 bundle           = bundle,
                 ignoreMobileCam  = prefs.ignoreMobileCam,
                 decelForRearCam  = prefs.decelForRearCam,
-                fallbackSpeedMps = gpsSpeedTracker.freshSpeedMps()
+                fallbackSpeedMps = gpsSpeedTracker.freshSpeedMps(),
+                carSpeedKph      = carDataReceiver.freshVehicleSpeedKph()
             )
             if (!isRunning.get()) return@launch
-            BridgeStateStore.updateNaviState(extractedState)
+            BridgeStateStore.updateNaviState(extractedState, tmapDataElapsedMs = SystemClock.elapsedRealtime())
             BridgeStateStore.setTmapStatus("Tmap 안전정보 수신 중", ready = true)
             val nextVersion = (latestTmapSnapshot?.version ?: 0L) + 1L
             latestTmapSnapshot = TmapSnapshot(nextVersion, extractedState)
@@ -158,6 +162,16 @@ class OptechBridgeService : Service() {
         prefs = BridgePrefs(this)
         BridgeLog.init(this)
         gpsSpeedTracker = GpsSpeedTracker(this)
+        carDataReceiver = CarDataReceiver(
+            isReceiveEnabled = { prefs.receiveCarData },
+            onListenStarted  = { prefs.markCarDataListenStarted() },
+            onPacketAccepted = {
+                if (prefs.markCarDataReceived()) {
+                    BridgeLog.d("[차량] 헤드유닛 패키지에서 처음 받음 → 이제 켤 때 설치 안내를 띄우지 않음")
+                }
+            },
+            ackSender        = CarAckSender(getSystemService(ConnectivityManager::class.java))
+        )
         localNetworkSockets = LocalNetworkSockets(this)
         createNotificationChannel()
         startAsForeground()
@@ -191,7 +205,8 @@ class OptechBridgeService : Service() {
             BridgeLog.d(
                 "[서비스] 송신 시작 (앱=v${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE}), " +
                     "네트워크=${prefs.networkMode.label}, " +
-                    "수동IP=${prefs.targetIp.ifEmpty { "없음" }}, 후면카메라감속=${prefs.decelForRearCam})"
+                    "수동IP=${prefs.targetIp.ifEmpty { "없음" }}, 후면카메라감속=${prefs.decelForRearCam}, " +
+                    "차량데이터받기=${prefs.receiveCarData})"
             )
             latestTmapSnapshot = null
             payloadSelector.reset()
@@ -206,6 +221,7 @@ class OptechBridgeService : Service() {
             startBeaconListenLoop()
             startUnicastBeaconWatchLoop()
             startUdpSendLoop()
+            serviceScope.launch { carDataReceiver.runReceiveLoop(isServiceRunning = { isRunning.get() }) }
         }
         // 시스템이 서비스를 정리해도 다시 띄우지 않는다.
         // (다시 떠도 화면과 Tmap SDK 가 없으면 보낼 안전정보가 없고, 알림만 남는다)
@@ -270,6 +286,7 @@ class OptechBridgeService : Service() {
         } catch (_: Throwable) {
         }
         gpsSpeedTracker.stop()
+        carDataReceiver.close()
         serviceScope.cancel()
         // 소켓을 먼저 닫고(뒤늦게 도는 작업이 다시 열지 못하게 막음) 화면 상태는 마지막에 초기화한다
         localNetworkSockets.shutdown()

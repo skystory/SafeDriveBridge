@@ -67,6 +67,11 @@ class SettingsActivity : AppCompatActivity() {
         binding.swAutoStart.isChecked = prefs.autoStartOnLaunch
         binding.swAutoExitDisconnected.isChecked = prefs.autoExitWhenDisconnected
         binding.swAutoRestartTmap.isChecked = prefs.autoRestartTmapWhenStalled
+        binding.swReceiveCarData.isChecked = prefs.receiveCarData
+        // 값을 채운 뒤에 연결해야 화면을 열 때 안내가 뜨지 않는다
+        binding.swReceiveCarData.setOnCheckedChangeListener { _, isReceiveCarDataChecked ->
+            if (isReceiveCarDataChecked && !prefs.hasEverReceivedCarData) showCarPackageRequiredNotice()
+        }
 
         // 버전 표시를 누르면 업데이트를 직접 확인한다
         appUpdateManager = AppUpdateManager(this, prefs)
@@ -106,8 +111,16 @@ class SettingsActivity : AppCompatActivity() {
             prefs.autoStartOnLaunch = binding.swAutoStart.isChecked
             prefs.autoExitWhenDisconnected = binding.swAutoExitDisconnected.isChecked
             prefs.autoRestartTmapWhenStalled = binding.swAutoRestartTmap.isChecked
+            prefs.receiveCarData = binding.swReceiveCarData.isChecked
 
-            Toast.makeText(this, "설정이 저장되었습니다.", Toast.LENGTH_SHORT).show()
+            // Tmap 위치 보조(차량 GPS)는 Tmap 을 시작할 때 정해져, 실행 중에 켜면 앱을 다시 켜야 적용된다
+            val isCarLocationAidPending = binding.swReceiveCarData.isChecked && !CarLocationHub.isTmapProviderRequested
+            val savedMessage = if (isCarLocationAidPending) {
+                "설정이 저장되었습니다. 차량 GPS 로 Tmap 위치를 보조하는 기능은 앱을 종료 후 다시 켜면 적용됩니다."
+            } else {
+                "설정이 저장되었습니다."
+            }
+            Toast.makeText(this, savedMessage, if (isCarLocationAidPending) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
             setResult(Activity.RESULT_OK)
             finish()
         }
@@ -222,6 +235,24 @@ class SettingsActivity : AppCompatActivity() {
         binding.tvApiKeyStatus.text = statusText
         binding.tvApiKeyStatus.setTextColor(ContextCompat.getColor(this, statusColorResId))
         binding.tvApiKeyStatus.visibility = View.VISIBLE
+    }
+
+    /**
+     * "차량 데이터 받기"를 켤 때: 헤드유닛(NEMESIS)에 SafeDriveCarSender 패키지가 꼭 있어야 한다고 안내.
+     * 헤드유닛에서 한 번이라도 받은 뒤로는 띄우지 않는다.
+     */
+    private fun showCarPackageRequiredNotice() {
+        AlertDialog.Builder(this)
+            .setTitle("헤드유닛 패키지 설치 필요")
+            .setMessage(
+                "차량 데이터는 헤드유닛(NEMESIS)에 SafeDriveCarSender 패키지를 반드시 설치해야 받을 수 있습니다.\n\n" +
+                    "· 폰을 차량 Wi-Fi(헤드유닛 핫스팟)에 연결해 주세요.\n" +
+                    "· 켠 뒤 헤드유닛에서 한 번도 받지 못하면 다음에 앱을 켤 때 자동으로 꺼집니다.\n" +
+                    "· 한 번 받고 나면 이 안내는 다시 나오지 않습니다."
+            )
+            .setPositiveButton("확인", null)
+            .setNegativeButton("끄기") { _, _ -> binding.swReceiveCarData.isChecked = false }
+            .show()
     }
 
     private fun setupLogSection() {

@@ -19,6 +19,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
 import android.view.View
@@ -32,10 +33,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.optech.safedrivebridge.databinding.ActivityMainBinding
+import com.tmapmobility.tmap.tmapsdk.ui.data.LocationInitParam
 import com.tmapmobility.tmap.tmapsdk.ui.data.MapSetting
 import com.tmapmobility.tmap.tmapsdk.ui.fragment.NavigationFragment
 import com.tmapmobility.tmap.tmapsdk.ui.util.TmapUISDK
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -144,6 +148,13 @@ class MainActivity : AppCompatActivity() {
             isClosingRightAfterExit = true
             finishAndRemoveTask()
             return
+        }
+
+        // 차량 데이터 받기를 켜 두었는데 지난 실행에서 헤드유닛 패키지로부터 한 번도 못 받았으면 끄고 시작.
+        // 프로세스마다 한 번만 확인한다 (최근 앱에서 복원된 새 프로세스는 확인, 같은 프로세스에서 화면만 다시 만들어진 경우는 건너뜀)
+        if (!hasCheckedCarDataThisProcess && !BridgeStateStore.uiState.value.isServiceRunning) {
+            hasCheckedCarDataThisProcess = true
+            turnOffCarDataIfNeverReceived()
         }
 
         // 백그라운드 여부 추적 + 서비스의 종료·Tmap 재시작 요청을 이 화면이 받는다
@@ -446,7 +457,7 @@ class MainActivity : AppCompatActivity() {
         isInitializingSdk = true
         BridgeStateStore.setTmapStatus("Tmap SDK 초기화 중...", ready = false)
 
-        TmapUISDK.initialize(this, "", appKey, "", "", object : TmapUISDK.InitializeListener {
+        val tmapInitializeListener = object : TmapUISDK.InitializeListener {
             override fun onSuccess() {
                 isInitializingSdk = false
                 initializedApiKey = appKey
@@ -473,7 +484,16 @@ class MainActivity : AppCompatActivity() {
             override fun savedRouteInfoExists(destinationName: String?) {
                 // 안전운전 전용이므로 무시
             }
-        })
+        }
+        // "차량 데이터 받기"가 켜져 있으면 폰 GPS 가 없을 때 차량 GPS 를 Tmap 위치로 넣는 제공자를 등록한다.
+        // 꺼져 있으면 Tmap 기본 위치 제공자를 그대로 쓴다. (Tmap 초기화 때 한 번 정해져 앱을 다시 켜야 바뀜)
+        if (prefs.receiveCarData) {
+            CarLocationHub.isTmapProviderRequested = true
+            val carAwareLocationParam = LocationInitParam(listOf(TmapCarAwareLocationProvider()))
+            TmapUISDK.initialize(this, "", appKey, "", "", tmapInitializeListener, carAwareLocationParam)
+        } else {
+            TmapUISDK.initialize(this, "", appKey, "", "", tmapInitializeListener)
+        }
     }
 
     private fun stopBridgeFlow() {
@@ -825,6 +845,14 @@ class MainActivity : AppCompatActivity() {
     private fun observeUiState() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // 송신 중에는 상태가 안 바뀌어도 1초마다 다시 그린다 ("N초째 새 데이터 없음"·차량 끊김 초가 멈추지 않게)
+                launch {
+                    while (true) {
+                        delay(SCREEN_REFRESH_INTERVAL_MS)
+                        val latestUiState = BridgeStateStore.uiState.value
+                        if (latestUiState.isServiceRunning) renderState(latestUiState)
+                    }
+                }
                 BridgeStateStore.uiState.collect { ui ->
                     renderState(ui)
                 }
@@ -863,8 +891,10 @@ class MainActivity : AppCompatActivity() {
         }
         binding.tvPacketCount.text = "${ui.sentPacketCount} pkt"
         binding.tvTmapStatus.text = buildString {
-            append("Tmap: ${ui.tmapStatus}")
-            append(" · 안전운전")
+            // 상태 문구가 "Tmap …"으로 시작하면 앞의 Tmap 을 빼서 "Tmap 안전운전: Tmap …"처럼 겹치지 않게
+            append("Tmap 안전운전: ${ui.tmapStatus.removePrefix("Tmap ")}")
+            val tmapSilentSeconds = tmapDataSilentSeconds(ui)
+            if (tmapSilentSeconds != null && ui.tmapReady) append(" (${tmapSilentSeconds}초째 새 데이터 없음)")
             if (ui.isServiceRunning && ui.activeNetworkLabel.isNotBlank()) {
                 append("\n송신 네트워크: ${ui.activeNetworkLabel}")
             }
@@ -924,6 +954,101 @@ class MainActivity : AppCompatActivity() {
             lastPipServiceRunning = ui.isServiceRunning
             updatePipParams()
         }
+
+        renderCarInfo(ui)
+    }
+
+    /** 차량 데이터 받기를 켠 뒤 한 번도 못 받았으면 끄고 알린다 (앱을 켤 때 한 번) */
+    private fun turnOffCarDataIfNeverReceived() {
+        if (!prefs.turnOffCarDataIfNeverReceived()) return
+        BridgeLog.d("[차량] 켠 뒤 헤드유닛 패키지에서 한 번도 받지 못해 '차량 데이터 받기'를 끄고 시작합니다")
+        Toast.makeText(
+            this,
+            "헤드유닛(SafeDriveCarSender)에서 차량 데이터를 한 번도 받지 못해 '차량 데이터 받기'를 껐습니다. " +
+                "패키지 설치·차량 Wi-Fi 연결 후 설정에서 다시 켜 주세요.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    /**
+     * 차량 정보 칸 (설정 "차량 데이터 받기"를 켰을 때만). 칸이 보이면 그만큼 Tmap 지도가 줄어든다.
+     *  1줄: 수신 상태 + 차속   2줄: 차량 GPS 위치   3줄: 카메라 거리 보정에 쓰는 속도와 출처
+     */
+    private fun renderCarInfo(ui: BridgeUiState) {
+        val isCarInfoShown = prefs.receiveCarData
+        binding.layoutCarInfo.visibility = if (isCarInfoShown) View.VISIBLE else View.GONE
+        if (!isCarInfoShown) return
+
+        val carData = ui.carData
+        val carPacket = carData.latestPacket
+        val carDotRes = when {
+            carData.isReceiving     -> R.drawable.bg_dot_green
+            carData.hasEverReceived -> R.drawable.bg_dot_amber
+            else                    -> R.drawable.bg_dot_gray
+        }
+        binding.vCarDot.setBackgroundResource(carDotRes)
+        binding.tvCarStatus.text = when {
+            !ui.isServiceRunning            -> "차량: 송신을 시작하면 받습니다"
+            carData.openFailureText != null -> "차량: ${carData.openFailureText} (다른 앱이 쓰는 중일 수 있음)"
+            !carData.isReceiverOn           -> "차량: 받기 준비 중 (UDP ${CarDataReceiver.CAR_DATA_PORT})"
+            carData.isReceiving             -> "차량: 수신 중 (${carData.senderIp ?: "?"})"
+            carData.hasEverReceived         -> "차량: 끊김 (${carData.lastReceivedAgoMs / 1000}초 전 마지막 수신)"
+            prefs.hasEverReceivedCarData    -> "차량: 신호 대기 중 (차량 Wi-Fi 연결 확인)"
+            else                            -> "차량: 신호 대기 중 (헤드유닛 패키지 설치·차량 Wi-Fi 확인)"
+        }
+
+        val isFreshPacket = carData.isReceiving && carPacket != null
+        // 오른쪽 칸: 숫자만 크게, 단위(km)는 그 아래 줄에 고정 글자로 (레이아웃 tvCarSpeedUnit)
+        binding.tvCarSpeed.text = when {
+            isFreshPacket && carPacket?.vehicleSpeedKmh != null ->
+                String.format(Locale.US, "%.0f", carPacket.vehicleSpeedKmh)
+            else -> "--"
+        }
+        // 위치는 두 줄로 나눠 보여 준다 (각 줄은 한 줄 고정이라 칸 높이가 바뀌지 않음)
+        //  2줄(tvCarLocationDetail): GPS 속도 · 오차 · 고도   3줄(tvCarLocation): 위치 위도, 경도
+        val hasCarLocation = isFreshPacket && carPacket?.isGpsValid == true &&
+            carPacket.latitude != null && carPacket.longitude != null
+        val tmapFeedSuffix = if (hasCarLocation && CarLocationHub.isFeedingTmapLocation) " · Tmap 위치로 사용 중" else ""
+        binding.tvCarLocation.text = when {
+            hasCarLocation -> String.format(Locale.US, "위치: %.5f, %.5f", carPacket?.latitude, carPacket?.longitude) +
+                tmapFeedSuffix
+            isFreshPacket  -> "위치: 차량 GPS 없음"
+            else           -> "위치: -"
+        }
+        // 차량 GPS 가 계산한 속도 (GPS 를 못 잡았으면 --)
+        val gpsSpeedText = carPacket?.gpsSpeedKmh?.takeIf { hasCarLocation }
+            ?.let { String.format(Locale.US, "%.0f km", it) } ?: "-- km"
+        val accuracyText = carPacket?.accuracyM?.takeIf { hasCarLocation }
+            ?.let { String.format(Locale.US, "%.0fm", it) } ?: "-"
+        val altitudeText = carPacket?.altitudeM?.takeIf { hasCarLocation }
+            ?.let { String.format(Locale.US, "%.0fm", it) } ?: "-"
+        binding.tvCarLocationDetail.text = "GPS $gpsSpeedText · 오차 $accuracyText · 고도 $altitudeText"
+
+        // 보정 속도는 Tmap 데이터가 들어올 때만 계산된다. Tmap 이 끊기면 마지막 값을 보여 주지 않고 끊김을 보여 준다.
+        val navi = ui.naviState
+        val tmapSilentSeconds = tmapDataSilentSeconds(ui)
+        binding.tvCarCorrection.text = when {
+            !ui.isServiceRunning -> "보정 속도: -"
+            ui.lastTmapDataElapsedMs == 0L -> "보정 속도: - (Tmap 데이터 아직 없음)"
+            tmapSilentSeconds != null -> "보정 속도: - (Tmap 데이터 ${tmapSilentSeconds}초째 없음)"
+            navi.correctionSpeedKph != null -> {
+                val tmapSpeedText = if (navi.tmapSpeedKph >= 0) "${navi.tmapSpeedKph}km" else "없음"
+                // 숫자를 앞에 둔다 (한 줄이 넘치면 뒤쪽 출처 설명만 잘림)
+                String.format(Locale.US, "보정 속도 %.0fkm · Tmap %s · %s", navi.correctionSpeedKph,
+                    tmapSpeedText, navi.correctionSpeedSourceLabel)
+            }
+            else -> "보정 속도: - (속도 정보 없음)"
+        }
+    }
+
+    /**
+     * Tmap 새 데이터가 TMAP_SILENT_SHOW_MS 넘게 없으면 몇 초째인지 (아니면 null).
+     * 송신 중이 아니거나 아직 한 번도 못 받았으면 null.
+     */
+    private fun tmapDataSilentSeconds(ui: BridgeUiState): Long? {
+        if (!ui.isServiceRunning || ui.lastTmapDataElapsedMs == 0L) return null
+        val silentMs = SystemClock.elapsedRealtime() - ui.lastTmapDataElapsedMs
+        return if (silentMs >= TMAP_SILENT_SHOW_MS) silentMs / 1000 else null
     }
 
     private fun formatDist(meters: Int): String {
@@ -935,6 +1060,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        /**
+         * 화면: Tmap 새 데이터가 이만큼 없으면 "N초째 없음"을 보여 준다.
+         * (주행 중에는 1초마다 오고, 정차 중에는 2~7초 간격이라 정차 중에는 가끔 보일 수 있음)
+         */
+        private const val TMAP_SILENT_SHOW_MS = 5_000L
+        /** 송신 중 화면을 다시 그리는 간격 */
+        private const val SCREEN_REFRESH_INTERVAL_MS = 1_000L
+
+        /** 이 프로세스에서 "차량 데이터 받기" 자동 끄기를 이미 확인했는지 */
+        private var hasCheckedCarDataThisProcess = false
+
         /** 완전 종료 때 서비스·화면 정리를 기다렸다가 프로세스를 끝낼 시간 */
         private const val PROCESS_KILL_DELAY_MS = 500L
         private const val LEAVE_BUTTON_TEXT_PIP = "PIP 전환"

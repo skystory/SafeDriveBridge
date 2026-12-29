@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import org.json.JSONObject
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.Locale
 
 /**
  * RusiWay 의 TmapUISDK.observableEDCData + SDKManager.getRecentRGData() 추출 방식을
@@ -18,6 +19,14 @@ class TmapDataExtractor {
     private var lastSdiPlusJsonStr: String? = null
     private var lastSdiPlusUpdateMs: Long = 0L
     private val roadLimitStabilizer = RoadLimitStabilizer()
+    /** 거리 보정 속도: Tmap 속도 + 차량 차속 하이브리드 (차량 데이터 받기를 켰을 때) */
+    private val hybridSpeedSelector = HybridSpeedSelector()
+    /** [속도] 로그: 마지막으로 기록한 거리 보정 속도 출처 (바뀔 때만 기록) */
+    /** [속도] 로그에 마지막으로 남긴 출처 묶음 (Tmap / 차량 / 폰 GPS / 없음). 평소 상태인 Tmap 에서 시작 */
+    private var loggedSpeedSourceGroup: String = HybridSpeedSelector.SpeedSource.TMAP.logGroupName
+    /** 바뀐 출처 묶음이 SPEED_SOURCE_LOG_HOLD_MS 동안 유지되는지 지켜보는 중인 값 */
+    private var pendingSpeedSourceGroup: String? = null
+    private var pendingSpeedSourceSinceMs: Long = 0L
     private var lastLoggedPendingLimit: Int = -1
     private var lastLoggedPendingRiseLimit: Int = -1
 
@@ -74,13 +83,15 @@ class TmapDataExtractor {
      * 직접 확인한 이름을 쓴다. (공개 문서의 secondSdiInfo / nSdiBlockSertion 표기와 실제 키가 다름)
      *
      * @param decelForRearCam 후면 단속 카메라를 일반 카메라 타입으로 바꿔 보낼지
-     * @param fallbackSpeedMps Bundle 에 speedInKmPerHour 가 없을 때 쓸 GPS 속도(m/s)
+     * @param fallbackSpeedMps Bundle 에 speedInKmPerHour 가 없고 차량 차속도 없을 때 쓸 폰 GPS 속도(m/s)
+     * @param carSpeedKph SafeDriveCarSender 에서 받은 최근 차량 차속 km/h (받기를 껐거나 끊겼으면 null)
      */
     fun extract(
         bundle: Bundle,
         ignoreMobileCam: Boolean,
         decelForRearCam: Boolean,
-        fallbackSpeedMps: Double?
+        fallbackSpeedMps: Double?,
+        carSpeedKph: Double? = null
     ): OptechNaviState {
         val now = System.currentTimeMillis()
         logBundleKeysOnce(bundle)
@@ -88,7 +99,14 @@ class TmapDataExtractor {
 
         // 0. 주행 상태 (Tmap 이 계산한 속도, 터널·GPS·맵매칭)
         val tmapSpeedKph = bundle.readInt("speedInKmPerHour")?.takeIf { it >= 0 }
-        val vehicleSpeedMps = tmapSpeedKph?.let { it / 3.6 } ?: fallbackSpeedMps
+        // 거리 보정 속도: Tmap 속도가 없거나 차량 차속과 10km/h 이상 차이 나면 차량 차속 (HybridSpeedSelector)
+        val speedSelection = hybridSpeedSelector.select(
+            tmapSpeedKph     = tmapSpeedKph,
+            carSpeedKph      = carSpeedKph,
+            phoneGpsSpeedKph = fallbackSpeedMps?.let { it * 3.6 }
+        )
+        logSpeedSourceChange(speedSelection, tmapSpeedKph, carSpeedKph, now)
+        val vehicleSpeedMps = speedSelection.speedKph?.let { it / 3.6 }
         val gpsState = bundle.readInt("gpsState")
         val isTunnel = bundle.readBoolean("isShadeArea") == true ||
             gpsState == GPS_STATE_TUNNEL || gpsState == GPS_STATE_UNDERPASS
@@ -276,6 +294,7 @@ class TmapDataExtractor {
         if (BridgeLog.isVerbose) {
             logVerboseTmapInput(
                 tmapSpeedKph       = tmapSpeedKph,
+                speedSelection     = speedSelection,
                 gpsState           = gpsState,
                 engineRoadLimit    = rgSnapshot.roadLimitSpeed,
                 bundleLimit        = bundleLimit,
@@ -319,11 +338,54 @@ class TmapDataExtractor {
             isTunnel = isTunnel,
             isGpsLost = isGpsLost,
             isMapMatchFailed = isMapMatchFailed,
-            tmapSpeedKph = tmapSpeedKph ?: -1
+            tmapSpeedKph = tmapSpeedKph ?: -1,
+            correctionSpeedKph = speedSelection.speedKph,
+            correctionSpeedSourceLabel = speedSelection.source.label
+        )
+    }
+
+    /**
+     * [속도] 보정 속도의 출처가 바뀌어 SPEED_SOURCE_LOG_HOLD_MS 동안 유지되면 한 줄 기록.
+     *  - 차량 두 가지(Tmap 속도 없음 / 차이 큼)는 같은 차속을 쓰므로 하나로 본다.
+     *  - 차속이나 Tmap 속도가 이벤트마다 들어왔다 빠졌다 해도 유지되지 않으면 남기지 않는다.
+     *  - 차량 차속이 끼지 않은 변화(Tmap ↔ 폰 GPS)는 남기지 않는다. (차량 데이터를 꺼 둔 때의 로그는 예전과 같게)
+     */
+    private fun logSpeedSourceChange(
+        speedSelection: HybridSpeedSelector.Selection,
+        tmapSpeedKph: Int?,
+        carSpeedKph: Double?,
+        nowMs: Long
+    ) {
+        val speedSourceGroup = speedSelection.source.logGroupName
+        if (speedSourceGroup == loggedSpeedSourceGroup) {
+            pendingSpeedSourceGroup = null
+            return
+        }
+        if (speedSourceGroup != pendingSpeedSourceGroup) {
+            pendingSpeedSourceGroup = speedSourceGroup
+            pendingSpeedSourceSinceMs = nowMs
+            return
+        }
+        if (nowMs - pendingSpeedSourceSinceMs < SPEED_SOURCE_LOG_HOLD_MS) return
+
+        val previousSpeedSourceGroup = loggedSpeedSourceGroup
+        loggedSpeedSourceGroup = speedSourceGroup
+        pendingSpeedSourceGroup = null
+        val carSpeedGroupName = HybridSpeedSelector.SpeedSource.CAR_CORRECTION.logGroupName
+        if (previousSpeedSourceGroup != carSpeedGroupName && speedSourceGroup != carSpeedGroupName) return
+
+        val tmapSpeedText = tmapSpeedKph?.let { "${it}km/h" } ?: "없음"
+        val carSpeedText = carSpeedKph?.let { String.format(Locale.US, "%.0fkm/h", it) } ?: "없음"
+        BridgeLog.d(
+            "[속도] 보정 속도: $previousSpeedSourceGroup → ${speedSelection.source.label} " +
+                "(Tmap $tmapSpeedText · 차량 $carSpeedText)"
         )
     }
 
     fun reset() {
+        hybridSpeedSelector.reset()
+        loggedSpeedSourceGroup = HybridSpeedSelector.SpeedSource.TMAP.logGroupName
+        pendingSpeedSourceGroup = null
         lastSdiJsonStr = null
         lastSdiUpdateMs = 0L
         lastSdiPlusJsonStr = null
@@ -380,6 +442,7 @@ class TmapDataExtractor {
      */
     private fun logVerboseTmapInput(
         tmapSpeedKph: Int?,
+        speedSelection: HybridSpeedSelector.Selection,
         gpsState: Int?,
         engineRoadLimit: Int,
         bundleLimit: Int,
@@ -410,7 +473,8 @@ class TmapDataExtractor {
             "구간 없음"
         }
         BridgeLog.v(
-            "[상세][Tmap] 속도 ${tmapSpeedKph ?: "?"} · GPS $gpsState" +
+            "[상세][Tmap] 속도 ${tmapSpeedKph ?: "?"} · 보정 ${speedSelection.speedKph?.let { String.format(Locale.US, "%.0f", it) } ?: "?"}(${speedSelection.source.label})" +
+                " · GPS $gpsState" +
                 " | 제한속도 엔진 $engineRoadLimit · 번들 $bundleLimit · 후보 $candidateLimit → $confirmedRoadLimit" +
                 " | 원본 1차 $firstRawText · 2차 $secondRawText" +
                 " | 보냄 1차 ${describeSdiSlot(primarySdi)} · 2차 ${describeSdiSlot(secondarySdi)} · $sectionText" +
@@ -783,6 +847,9 @@ class TmapDataExtractor {
 
         /** [위치] 로그: GPS 가 다시 잡힌 상태가 이만큼 이어져야 "다시 잡힘"으로 기록 */
         private const val GPS_RECOVER_CONFIRM_MS = 3_000L
+
+        /** [속도] 로그: 보정 속도의 출처가 바뀐 상태가 이만큼 이어져야 기록 */
+        private const val SPEED_SOURCE_LOG_HOLD_MS = 3_000L
 
         /** 터널·GPS 끊김 복귀 후에도 제한속도 하락을 보류하는 시간 (RusiWay GpsLossState 와 같은 10초) */
         private const val LOCATION_RECOVERY_HOLD_MS = 10_000L

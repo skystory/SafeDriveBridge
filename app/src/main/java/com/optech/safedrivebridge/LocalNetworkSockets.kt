@@ -55,7 +55,15 @@ class LocalNetworkSockets(context: Context) {
         val wifiNetwork: Network?
     ) {
         val localIp: String get() = localAddress.hostAddress.orEmpty()
-        val displayLabel: String get() = "${kind.label}($interfaceName $localIp)"
+
+        /**
+         * 폰이 켠 핫스팟인지. 삼성 등 일부 폰은 핫스팟(swlan0)도 Wi-Fi 네트워크로 알려 kind 가 WIFI_CLIENT 로 나온다.
+         * (2026-12-29 로그: "swlan0[Wi-Fi 10.157.75.4/24]") 그래서 인터페이스 이름으로 한 번 더 본다.
+         * 소켓을 묶는 방식(kind)은 그대로 두고, 화면·로그 표시와 "핫스팟" 네트워크 선택에만 쓴다.
+         */
+        val isHotspot: Boolean get() = kind == LinkKind.HOTSPOT || isHotspotInterfaceName(interfaceName)
+
+        val displayLabel: String get() = "${if (isHotspot) LinkKind.HOTSPOT.label else kind.label}($interfaceName $localIp)"
     }
 
     data class SendResult(
@@ -103,8 +111,10 @@ class LocalNetworkSockets(context: Context) {
             .filter { link ->
                 val isModeMatched = when (networkMode) {
                     BridgeNetworkMode.AUTO    -> true
+                    // Wi-Fi 모드는 예전처럼 안드로이드 분류(kind)를 따른다 (예전에 보내던 링크가 빠지지 않게).
+                    // 핫스팟 모드는 이름으로 찾은 핫스팟(swlan0 등)도 포함한다.
                     BridgeNetworkMode.WIFI    -> link.kind == LinkKind.WIFI_CLIENT
-                    BridgeNetworkMode.HOTSPOT -> link.kind == LinkKind.HOTSPOT
+                    BridgeNetworkMode.HOTSPOT -> link.isHotspot
                 }
                 val isOptechSubnet = optechAddress != null &&
                     isSameSubnet(link.localAddress.address, optechAddress.address, link.prefixLength)
@@ -300,8 +310,9 @@ class LocalNetworkSockets(context: Context) {
                 val classification = when {
                     !networkInterface.isUp      -> "꺼짐"
                     ipv4Descriptions.isEmpty()  -> "IPv4없음"
+                    isHotspotInterfaceName(interfaceName)             -> LinkKind.HOTSPOT.label
                     wifiNetworkByInterface.containsKey(interfaceName) -> LinkKind.WIFI_CLIENT.label
-                    else                        -> LinkKind.HOTSPOT.label
+                    else                                              -> LinkKind.HOTSPOT.label
                 }
                 // IPv4 도 없고 꺼진 인터페이스는 너무 많아 생략
                 if (classification == "꺼짐" && ipv4Descriptions.isEmpty()) continue
@@ -341,6 +352,12 @@ class LocalNetworkSockets(context: Context) {
     }
 
     companion object {
+        /** 핫스팟(테더링 AP) 인터페이스 이름: 삼성 swlan0, 일반 ap0 / softap0 */
+        private val HOTSPOT_INTERFACE_NAME_PATTERN = Regex("^(swlan|softap|ap)\\d+$")
+
+        fun isHotspotInterfaceName(interfaceName: String): Boolean =
+            HOTSPOT_INTERFACE_NAME_PATTERN.matches(interfaceName.lowercase())
+
         /** 송신에 쓰지 않는 인터페이스 (모바일 데이터·VPN·블루투스 테더링 bt-pan 등. OPTECH 는 Wi-Fi 로만 붙는다) */
         private val EXCLUDED_INTERFACE_KEYWORDS = listOf("rmnet", "ccmni", "wwan", "tun", "ppp", "clat", "dummy", "bt-pan")
 

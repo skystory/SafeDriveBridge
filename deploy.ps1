@@ -54,6 +54,8 @@ $CommitUserEmail = "skystory@users.noreply.github.com"
 $AppGradleFile   = Join-Path $ProjectDir "app\build.gradle.kts"
 $ApkRelativePath = "app\build\outputs\apk\debug\app-debug.apk"
 $ApkReleaseName  = "SafeDriveBridge-v{0}.apk"
+# 이전 릴리스 태그를 못 찾았을 때 릴리스 설명에 넣을 최근 커밋 수
+$FallbackChangeLogCount = 20
 
 # 저장소에 절대 올라가면 안 되는 파일 (gitignore 가 빠지거나 바뀌었을 때 대비)
 $ForbiddenFilePatterns = @("local.properties", "*.keystore", "*.jks", "*.apk", "*.aab")
@@ -79,6 +81,30 @@ function Invoke-Git {
         Stop-Deploy "git $($GitArguments -join ' ') 실패`n$($gitOutput -join "`n")"
     }
     return $gitOutput
+}
+
+# 이번 릴리스 바로 전 릴리스 태그 (예: v1.0.10). 못 찾으면 $null.
+# 태그는 GitHub 에서 릴리스를 만들 때 원격에만 생겨 로컬 저장소에는 없다.
+# 그래서 먼저 원격 태그를 받아 와야 한다. (안 받으면 이전 태그가 없다고 보고 처음 커밋부터 전부 릴리스 설명에 들어감)
+function Get-PreviousReleaseTag([string]$CurrentReleaseTag) {
+    & git -C $ProjectDir fetch --quiet --tags origin 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Note "원격 태그를 받아 오지 못했습니다 (GitHub 최신 릴리스로 찾습니다)" }
+
+    # HEAD 에서 가장 가까운 v* 태그. 이번 태그가 이미 로컬에 있으면(이전 실패 등) 그 앞에서 찾는다
+    $nearestReleaseTag = & git -C $ProjectDir describe --tags --abbrev=0 --match "v*" HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $nearestReleaseTag -eq $CurrentReleaseTag) {
+        $nearestReleaseTag = & git -C $ProjectDir describe --tags --abbrev=0 --match "v*" "$CurrentReleaseTag^" 2>$null
+    }
+    if ($LASTEXITCODE -eq 0 -and $nearestReleaseTag) { return "$nearestReleaseTag".Trim() }
+
+    # 태그를 못 받았으면 GitHub 최신 릴리스의 태그 하나만 받아 온다
+    $latestReleaseTag = & gh release list --repo $GitHubRepo --limit 1 --exclude-drafts --json tagName --jq ".[0].tagName" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $latestReleaseTag -and "$latestReleaseTag".Trim() -ne $CurrentReleaseTag) {
+        $latestReleaseTag = "$latestReleaseTag".Trim()
+        & git -C $ProjectDir fetch --quiet origin "refs/tags/${latestReleaseTag}:refs/tags/${latestReleaseTag}" 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { return $latestReleaseTag }
+    }
+    return $null
 }
 
 # 이전 git 작업이 비정상으로 끝나(또는 Google Drive 동기화 중 끊겨) 남은 .git\index.lock 정리.
@@ -349,10 +375,17 @@ if ($Release) {
             if ($LASTEXITCODE -ne 0) { Stop-Deploy "릴리스 APK 교체에 실패했습니다" }
             Write-Ok "기존 릴리스의 APK 를 바꿨습니다"
         } else {
-            # 이전 태그 이후 커밋 제목으로 릴리스 설명을 만든다
-            $previousTag = & git -C $ProjectDir describe --tags --abbrev=0 2>$null
-            $changeLogRange = if ($previousTag) { "$previousTag..HEAD" } else { "HEAD" }
-            $changeLog = (& git -C $ProjectDir log $changeLogRange --pretty="- %s" --no-merges) -join "`n"
+            # 바로 전 릴리스 이후 커밋 제목만으로 릴리스 설명을 만든다 (예전 변경 내용이 계속 쌓이지 않게)
+            $previousTag = Get-PreviousReleaseTag $releaseTag
+            if ($previousTag) {
+                Write-Note "변경 내용: $previousTag 이후 커밋"
+                $changeLogLines = & git -C $ProjectDir log "$previousTag..HEAD" --pretty="- %s" --no-merges
+            } else {
+                Write-Note "이전 릴리스 태그를 찾지 못해 최근 커밋 $FallbackChangeLogCount 개만 적습니다"
+                $changeLogLines = & git -C $ProjectDir log -n $FallbackChangeLogCount --pretty="- %s" --no-merges
+            }
+            $changeLog = ($changeLogLines | Where-Object { $_ }) -join "`n"
+            if (-not $changeLog) { $changeLog = "- (바뀐 커밋 없음)" }
             $releaseNotes = "SafeDrive Bridge $releaseTag`n`nTmap 안전운전 정보를 OPTECH openpilot 으로 보내는 앱`n`n## 변경 내용`n$changeLog"
             $releaseNotesFile = Join-Path $env:TEMP "safedrive_release_notes.md"
             [System.IO.File]::WriteAllText($releaseNotesFile, $releaseNotes, (New-Object System.Text.UTF8Encoding($false)))

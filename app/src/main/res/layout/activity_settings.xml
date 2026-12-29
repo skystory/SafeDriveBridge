@@ -206,6 +206,31 @@
                         android:textColor="@color/text_primary"
                         android:textSize="14sp" />
                 </RadioGroup>
+
+                <!-- 차량 연동: 헤드유닛 SafeDriveCarSender 의 차량 GPS·차속 -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="차량 연동"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/swReceiveCarData"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="차량 데이터 받기 (SafeDriveCarSender)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="헤드유닛(NEMESIS)에 SafeDriveCarSender 패키지를 설치해야 합니다. 차량 GPS·차속(UDP 7726)을 받아 메인 화면에 보여 주고, Tmap 속도가 없거나 차속과 10km/h 이상 차이 나면 카메라 거리 보정·제한속도 변화 판단에 차속을 씁니다. 폰 GPS 가 위치를 못 잡을 때(지하주차장·터널)는 차량 GPS 위치를 Tmap 에 넣습니다(앱을 다시 켜면 적용). 폰이 차량 Wi-Fi 에 연결돼 있어야 하며, 켠 뒤 한 번도 받지 못하면 다음 실행 때 자동으로 꺼집니다."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <!-- 안전정보: 카메라·음성 -->

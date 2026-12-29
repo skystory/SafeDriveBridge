@@ -30,4 +30,23 @@ class LocalNetworkSocketsTest {
         assertFalse(LocalNetworkSockets.isSameSubnet(ip(172, 20, 10, 1), ip(172, 20, 10, 17), 28))
         assertFalse(LocalNetworkSockets.isSameSubnet(ip(192, 168, 0, 1), ip(192, 168, 0, 2), 0))
     }
+
+    /** 차량 Wi-Fi(헤드유닛)와 폰 핫스팟(OPTECH) 대역 구분 (ACK 경로 찾기에도 쓰임) */
+    @Test
+    fun carWifiSubnet_isSeparatedFromHotspot() {
+        assertTrue(LocalNetworkSockets.isSameSubnet(ip(192, 168, 0, 164), ip(192, 168, 0, 1), 24))
+        assertFalse(LocalNetworkSockets.isSameSubnet(ip(10, 157, 75, 4), ip(192, 168, 0, 1), 24))
+    }
+
+    /** 삼성 등은 핫스팟(swlan0)을 Wi-Fi 네트워크로 알려도 이름으로 핫스팟을 가려낸다 */
+    @Test
+    fun hotspotInterfaceName_isDetected() {
+        assertTrue(LocalNetworkSockets.isHotspotInterfaceName("swlan0"))
+        assertTrue(LocalNetworkSockets.isHotspotInterfaceName("ap0"))
+        assertTrue(LocalNetworkSockets.isHotspotInterfaceName("softap1"))
+        assertFalse(LocalNetworkSockets.isHotspotInterfaceName("wlan0"))
+        assertFalse(LocalNetworkSockets.isHotspotInterfaceName("wlan1"))
+        assertFalse(LocalNetworkSockets.isHotspotInterfaceName("rmnet_data1"))
+        assertFalse(LocalNetworkSockets.isHotspotInterfaceName("apn0x"))
+    }
 }
