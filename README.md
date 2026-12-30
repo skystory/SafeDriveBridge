@@ -10,6 +10,7 @@ Tmap 의 안전운전 정보(과속카메라·구간단속·과속방지턱·도
 - OPTECH **수신 확인** 표시 (수신부가 폰 IP 로 비콘을 직접 보내는지로 판별)
 - 송신 네트워크 선택: 자동 / Wi-Fi / 핫스팟 (안드로이드 오토 Wi-Fi + 핫스팟 동시 사용 대응)
 - PIP 모드 (시작/중지·종료 버튼), 상태바 겹침 처리
+- 화면 테마: 어둡게(기본) / 밝게 / 휴대폰 설정 따르기 (설정 → 앱 동작). 앱 화면·PIP 창·위젯에 함께 적용, Tmap 지도 색은 그대로
 - [홈 화면 위젯](#홈-화면-위젯) (PIP 창과 같은 내용과 버튼)
 - 설정: App Key 연동 테스트, 이동식 카메라 제외, 후면 단속 카메라 감속, Tmap 음성 음소거, 자동 PIP/자동 시작
 - 차량 연동(선택): 헤드유닛 [SafeDriveCarSender](#차량-연동-safedrivecarsender) 의 차량 GPS·차속을 받아 화면 표시 + 거리 보정
@@ -47,6 +48,8 @@ app/src/main/java/com/optech/safedrivebridge/
 ├─ TmapLocationSourceSelector.kt    폰 GPS / 차량 GPS 선택 판단
 ├─ BridgeStateStore.kt        화면 공유 상태(StateFlow)
 ├─ BridgeSummary.kt           PIP 창·위젯이 함께 쓰는 요약 문구
+├─ BridgeApplication.kt       앱 시작 때 저장된 테마 적용
+├─ AppTheme.kt                화면 테마 (어둡게/밝게/휴대폰 설정), 지도를 다시 켜지 않고 색만 바꾸기
 ├─ BridgeWidgetProvider.kt    홈 화면 위젯: 시스템 알림, 버튼 누름 처리
 ├─ WidgetStartActivity.kt     위젯 시작 버튼: 화면 없이 바로 시작 / 앱이 꺼져 있으면 화면 열기
 ├─ BridgeWidgetUpdater.kt     홈 화면 위젯: 그리기, 갱신 간격, 앱이 죽었을 때 되돌리기

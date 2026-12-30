@@ -1,0 +1,24 @@
+<resources>
+    <!-- 화면에서 쓰는 색 (어두운 테마). 밝은 테마는 values/colors.xml, 실제 값은 palette.xml -->
+
+    <!-- 화면 바탕 -->
+    <color name="screen_background">@color/dark_screen_background</color>
+    <!-- 카드·입력칸 바탕 -->
+    <color name="card_background">@color/dark_card_background</color>
+    <!-- 카드 테두리·구분선·보조 버튼 -->
+    <color name="card_border">@color/dark_card_border</color>
+    <!-- 브랜드 포인트색: 아이콘 방패의 청록 -->
+    <color name="accent_blue">@color/dark_accent_blue</color>
+    <!-- 정상·시작 -->
+    <color name="accent_green">@color/dark_accent_green</color>
+    <!-- 주의·카메라 -->
+    <color name="accent_amber">@color/dark_accent_amber</color>
+    <!-- 중지·오류 -->
+    <color name="accent_red">@color/dark_accent_red</color>
+    <!-- 본문 글자 -->
+    <color name="text_primary">@color/dark_text_primary</color>
+    <!-- 보조 글자 -->
+    <color name="text_secondary">@color/dark_text_secondary</color>
+    <!-- 포인트색 버튼 위 글자 -->
+    <color name="text_on_accent">@color/dark_text_on_accent</color>
+</resources>

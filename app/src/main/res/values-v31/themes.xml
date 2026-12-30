@@ -1,15 +1,15 @@
 <resources>
     <!--
-      Android 12 이상 시스템 스플래시: 어두운 배경 + 앱 로고.
+      Android 12 이상 시스템 스플래시: 어두운 배경 + 앱 로고 (테마와 관계없이 항상 어둡게, 로고가 어두운 배경용이라).
       시작 화면은 시스템이 대신 그리므로, 그라데이션 벡터 대신 PNG(mipmap ic_launcher_fg)를 쓴다.
       (벡터를 쓰면 기기에 따라 기본 안드로이드 아이콘이 나옴)
       ic_launcher_fg 는 어댑티브 아이콘 전경(108dp 중 가운데 72dp 에 그림)이라
       스플래시 규격(240dp 중 가운데 160dp 원)과 비율이 같다.
     -->
     <style name="Theme.SafeDriveBridge.Launch">
-        <item name="android:windowBackground">@color/bg_dark</item>
-        <item name="android:windowSplashScreenBackground">@color/bg_dark</item>
+        <item name="android:windowBackground">@color/dark_screen_background</item>
+        <item name="android:windowSplashScreenBackground">@color/dark_screen_background</item>
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_fg</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">@color/card_dark</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/dark_card_background</item>
     </style>
 </resources>

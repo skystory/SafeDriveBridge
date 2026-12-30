@@ -1,17 +1,24 @@
 <resources>
-    <!-- 라인 · 다크 네온 팔레트 (앱 아이콘과 같은 색) -->
-    <color name="bg_dark">#0B0F19</color>
-    <color name="card_dark">#131A2A</color>
-    <color name="card_border">#232C3D</color>
+    <!-- 화면에서 쓰는 색 (밝은 테마). 어두운 테마는 values-night/colors.xml, 실제 값은 palette.xml -->
 
-    <!-- 브랜드 포인트색: 아이콘 방패의 청록 (이름은 예전 코드와 맞추려고 accent_blue 유지) -->
-    <color name="accent_blue">#22D3EE</color>
-    <color name="accent_green">#34D399</color>
-    <color name="accent_amber">#FBBF24</color>
-    <color name="accent_red">#FB7185</color>
-
-    <color name="text_primary">#F1F5F9</color>
-    <color name="text_secondary">#94A3B8</color>
-    <!-- 밝은 포인트색 버튼 위 글자색 -->
-    <color name="text_on_accent">#06121A</color>
+    <!-- 화면 바탕 -->
+    <color name="screen_background">@color/light_screen_background</color>
+    <!-- 카드·입력칸 바탕 -->
+    <color name="card_background">@color/light_card_background</color>
+    <!-- 카드 테두리·구분선·보조 버튼 -->
+    <color name="card_border">@color/light_card_border</color>
+    <!-- 브랜드 포인트색: 아이콘 방패의 청록 -->
+    <color name="accent_blue">@color/light_accent_blue</color>
+    <!-- 정상·시작 -->
+    <color name="accent_green">@color/light_accent_green</color>
+    <!-- 주의·카메라 -->
+    <color name="accent_amber">@color/light_accent_amber</color>
+    <!-- 중지·오류 -->
+    <color name="accent_red">@color/light_accent_red</color>
+    <!-- 본문 글자 -->
+    <color name="text_primary">@color/light_text_primary</color>
+    <!-- 보조 글자 -->
+    <color name="text_secondary">@color/light_text_secondary</color>
+    <!-- 포인트색 버튼 위 글자 -->
+    <color name="text_on_accent">@color/light_text_on_accent</color>
 </resources>

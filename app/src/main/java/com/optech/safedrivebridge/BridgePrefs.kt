@@ -40,6 +40,11 @@ class BridgePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_PIP, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_PIP, value).apply()
 
+    /** 화면 테마: 어둡게(기본) / 밝게 / 휴대폰 설정 따르기. 앱 화면·PIP 창·홈 화면 위젯에 함께 적용 */
+    var themeMode: AppThemeMode
+        get() = AppThemeMode.fromName(prefs.getString(KEY_THEME_MODE, null))
+        set(value) = prefs.edit().putString(KEY_THEME_MODE, value.name).apply()
+
     /** 로그 기록 사용 여부 (켜져 있을 때만 logcat·로그 파일에 남김) */
     var logEnabled: Boolean
         get() = prefs.getBoolean(KEY_LOG_ENABLED, false)
@@ -159,6 +164,7 @@ class BridgePrefs(context: Context) {
         private const val KEY_REAR_CAM_DECEL = "rear_cam_decel"
         private const val KEY_AUTO_PIP = "auto_pip_on_leave"
         private const val KEY_AUTO_START = "auto_start_on_launch"
+        private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_LOG_ENABLED = "log_enabled"
         private const val KEY_VERBOSE_LOG_ENABLED = "verbose_log_enabled"
         private const val KEY_AUTO_EXIT_DISCONNECTED = "auto_exit_when_disconnected"

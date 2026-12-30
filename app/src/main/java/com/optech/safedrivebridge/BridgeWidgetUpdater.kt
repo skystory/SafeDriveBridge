@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,7 +32,10 @@ object BridgeWidgetUpdater {
     /** 위젯에 보이는 내용 (같으면 다시 그리지 않는다) */
     private data class WidgetContent(
         val bridgeSummary: BridgeSummary,
-        val isExitAvailable: Boolean
+        val isExitAvailable: Boolean,
+        val themeMode: AppThemeMode,
+        /** 휴대폰이 지금 다크 모드인지 ("휴대폰 설정 따르기"일 때 바뀌면 다시 그리려고) */
+        val isPhoneDark: Boolean
     )
 
     private val updaterScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -89,7 +93,9 @@ object BridgeWidgetUpdater {
 
         val widgetContent = WidgetContent(
             bridgeSummary   = BridgeSummary.from(uiState),
-            isExitAvailable = uiState.isServiceRunning || AppLifecycleMonitor.exitRequestHandler != null
+            isExitAvailable = uiState.isServiceRunning || AppLifecycleMonitor.exitRequestHandler != null,
+            themeMode       = BridgePrefs(appContext).themeMode,
+            isPhoneDark     = AppTheme.isDarkShown(appContext)
         )
         if (!isForced) {
             if (widgetContent == lastDrawnContent) return
@@ -156,8 +162,58 @@ object BridgeWidgetUpdater {
             setViewVisibility(R.id.btnWidgetExit, if (widgetContent.isExitAvailable) View.VISIBLE else View.GONE)
             setOnClickPendingIntent(R.id.btnWidgetExit, exitPendingIntent(appContext))
             setOnClickPendingIntent(R.id.widgetRoot, openAppPendingIntent(appContext))
+            applyThemeColors(appContext, widgetContent)
         }
     }
+
+    /**
+     * 위젯은 홈 화면 앱이 그려서 색 리소스가 "휴대폰" 다크 모드를 따른다.
+     *  - 휴대폰 설정 따르기: 리소스 이름으로 넘겨 홈 화면 앱이 고르게 한다 (앱이 꺼져 있어도 다크 모드에 맞춰 바뀜, 안드로이드 12 이상)
+     *  - 어둡게/밝게: 고정된 바탕 그림과 색 값을 넘긴다
+     * 홈 화면 앱이 예전 뷰를 다시 쓰므로 어느 쪽이든 모든 색을 매번 지정한다.
+     */
+    private fun RemoteViews.applyThemeColors(appContext: Context, widgetContent: WidgetContent) {
+        val cardBackgroundRes: Int
+        val buttonBackgroundRes: Int
+        when (widgetContent.themeMode) {
+            AppThemeMode.DARK -> {
+                cardBackgroundRes   = R.drawable.bg_widget_card_dark
+                buttonBackgroundRes = R.drawable.bg_widget_button_dark
+            }
+            AppThemeMode.LIGHT -> {
+                cardBackgroundRes   = R.drawable.bg_widget_card_light
+                buttonBackgroundRes = R.drawable.bg_widget_button_light
+            }
+            AppThemeMode.SYSTEM -> {
+                cardBackgroundRes   = R.drawable.bg_card
+                buttonBackgroundRes = R.drawable.bg_widget_button
+            }
+        }
+        setInt(R.id.widgetRoot, "setBackgroundResource", cardBackgroundRes)
+        setInt(R.id.btnWidgetToggle, "setBackgroundResource", buttonBackgroundRes)
+        setInt(R.id.btnWidgetExit, "setBackgroundResource", buttonBackgroundRes)
+
+        val themedContext = AppTheme.themedContext(appContext, widgetContent.themeMode)
+        val isColorChosenByHome = widgetContent.themeMode == AppThemeMode.SYSTEM &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        for ((viewId, colorMethod, colorRes) in themeColorTargets(widgetContent.bridgeSummary.optechLinkLevel)) {
+            if (isColorChosenByHome) {
+                setColor(viewId, colorMethod, colorRes)
+            } else {
+                setInt(viewId, colorMethod, ContextCompat.getColor(themedContext, colorRes))
+            }
+        }
+    }
+
+    /** 위젯에서 테마 색을 쓰는 곳: (뷰, 색을 지정하는 함수, 색). 제한속도 원은 두 테마 모두 흰 바탕이라 제외 */
+    private fun themeColorTargets(optechLinkLevel: OptechLinkLevel): List<Triple<Int, String, Int>> = listOf(
+        Triple(R.id.tvWidgetStatus,   "setTextColor",   R.color.text_primary),
+        Triple(R.id.tvWidgetCamera,   "setTextColor",   R.color.accent_amber),
+        Triple(R.id.tvWidgetRoadName, "setTextColor",   R.color.text_secondary),
+        Triple(R.id.ivWidgetConnDot,  "setColorFilter", optechLinkLevel.dotColorRes),
+        Triple(R.id.btnWidgetToggle,  "setColorFilter", R.color.text_primary),
+        Triple(R.id.btnWidgetExit,    "setColorFilter", R.color.text_primary)
+    )
 
     // ───────────── 누름 동작 ─────────────
 

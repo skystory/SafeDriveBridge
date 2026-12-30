@@ -3,10 +3,10 @@ package com.optech.safedrivebridge
 import java.util.Locale
 
 /** OPTECH 연결 단계 (점 색): 초록 = 수신 확인, 주황 = 기기 발견(수신 미확인), 회색 = 기기 없음 */
-enum class OptechLinkLevel(val dotDrawableRes: Int) {
-    RECEIVE_CONFIRMED(R.drawable.bg_dot_green),
-    FOUND_ONLY(R.drawable.bg_dot_amber),
-    NOT_FOUND(R.drawable.bg_dot_gray)
+enum class OptechLinkLevel(val dotDrawableRes: Int, val dotColorRes: Int) {
+    RECEIVE_CONFIRMED(R.drawable.bg_dot_green, R.color.accent_green),
+    FOUND_ONLY(R.drawable.bg_dot_amber, R.color.accent_amber),
+    NOT_FOUND(R.drawable.bg_dot_gray, R.color.text_secondary)
 }
 
 /**

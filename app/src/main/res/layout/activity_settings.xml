@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark"
+    android:background="@color/screen_background"
     android:orientation="vertical">
 
     <LinearLayout
@@ -17,7 +17,7 @@
             android:id="@+id/btnBack"
             android:layout_width="wrap_content"
             android:layout_height="38dp"
-            android:backgroundTint="@color/card_dark"
+            android:backgroundTint="@color/card_background"
             android:text="뒤로"
             android:textColor="@color/text_primary"
             android:textSize="13sp" />
@@ -38,7 +38,7 @@
         android:id="@+id/tabSettings"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/bg_dark"
+        android:background="@color/screen_background"
         app:tabGravity="fill"
         app:tabIndicatorColor="@color/accent_blue"
         app:tabMode="fixed"
@@ -106,7 +106,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="46dp"
                         android:layout_marginStart="6dp"
-                        android:backgroundTint="@color/card_dark"
+                        android:backgroundTint="@color/card_background"
                         android:text="연동 테스트"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
@@ -266,7 +266,7 @@
                     android:textSize="14sp" />
             </LinearLayout>
 
-            <!-- 앱 동작: 나갈 때·자동 종료·Tmap 자동 재시작·자동 시작 -->
+            <!-- 앱 동작: 화면 테마·나갈 때·자동 종료·Tmap 자동 재시작·자동 시작 -->
             <LinearLayout
                 android:id="@+id/sectionAppBehavior"
                 android:layout_width="match_parent"
@@ -274,10 +274,60 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
+                <!-- 화면 테마: 앱 화면·PIP 창·홈 화면 위젯에 함께 적용 -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="화면 테마"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="앱 화면, PIP 창, 홈 화면 위젯에 함께 적용됩니다. (Tmap 지도 색은 바뀌지 않습니다)"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <RadioGroup
+                    android:id="@+id/rgThemeMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="vertical">
+
+                    <RadioButton
+                        android:id="@+id/rbThemeDark"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:text="어둡게"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbThemeLight"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:text="밝게"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbThemeSystem"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:text="휴대폰 설정 따르기 (다크 모드에 맞춤)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+                </RadioGroup>
+
                 <!-- 홈 버튼·다른 앱 전환 시 동작 (송신 중일 때) -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
                     android:text="앱에서 나갈 때 (홈 버튼·다른 앱 전환)"
                     android:textColor="@color/text_primary"
                     android:textSize="14sp"
@@ -427,7 +477,7 @@
                         android:layout_width="0dp"
                         android:layout_height="46dp"
                         android:layout_weight="1"
-                        android:backgroundTint="@color/card_dark"
+                        android:backgroundTint="@color/card_background"
                         android:text="로그 파일 다운로드"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
@@ -437,7 +487,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="46dp"
                         android:layout_marginStart="8dp"
-                        android:backgroundTint="@color/card_dark"
+                        android:backgroundTint="@color/card_background"
                         android:text="로그 삭제"
                         android:textColor="@color/accent_red"
                         android:textSize="13sp" />
@@ -466,7 +516,7 @@
         android:id="@+id/layoutSaveBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/bg_dark"
+        android:background="@color/screen_background"
         android:orientation="vertical"
         android:paddingHorizontal="16dp"
         android:paddingTop="8dp"

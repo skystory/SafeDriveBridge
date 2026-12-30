@@ -84,6 +84,9 @@ class MainActivity : AppCompatActivity() {
     /** PIP 버튼 아이콘(시작/중지)을 서비스 상태가 바뀔 때만 다시 만들기 위한 마지막 반영 상태 */
     private var lastPipServiceRunning: Boolean? = null
 
+    /** 지금 화면이 어두운 테마 색으로 그려져 있는지 (테마가 바뀌었는지 비교용) */
+    private var isShownInDarkTheme = false
+
     /** PIP 창의 시작/중지, 종료 버튼 클릭 수신 */
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -141,6 +144,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        isShownInDarkTheme = AppTheme.isDarkShown(this)
+        AppTheme.applyWindowColors(this)
         // 일반 화면만 상태바 아래로 내림 (PIP 화면은 시스템 바가 없으므로 제외)
         SystemBarInsets.applyPadding(binding.normalContentContainer)
         prefs = BridgePrefs(this)
@@ -270,6 +275,32 @@ class MainActivity : AppCompatActivity() {
             return
         }
         checkPermissionsAndStart()
+    }
+
+    /** 휴대폰 다크 모드가 바뀐 경우 (테마 "휴대폰 설정 따르기"). PIP 창으로 떠 있을 때도 불린다 */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateThemeColorsIfChanged()
+    }
+
+    /**
+     * 테마가 바뀌었으면 화면 색만 바꾼다.
+     * 화면을 다시 만들면(recreate) Tmap 지도·SDK 를 다시 켜야 해서 안전정보가 끊기므로 지도는 그대로 둔다.
+     */
+    private fun updateThemeColorsIfChanged() {
+        val isDarkTheme = AppTheme.isDarkShown(this)
+        if (!::binding.isInitialized || isClosingRightAfterExit || isDarkTheme == isShownInDarkTheme) return
+        isShownInDarkTheme = isDarkTheme
+        val themedBinding = ActivityMainBinding.inflate(layoutInflater)
+        AppTheme.copyThemeColors(
+            themedView     = themedBinding.root,
+            shownView      = binding.root,
+            excludedViewId = R.id.tmapUILayout
+        )
+        AppTheme.applyWindowColors(this)
+        // 상태에 따라 바뀌는 색(시작/중지 버튼, 연결 점)은 지금 상태로 다시 그린다
+        renderState(BridgeStateStore.uiState.value)
+        BridgeLog.d("[화면] 테마 변경: ${if (isDarkTheme) "어둡게" else "밝게"}")
     }
 
     override fun onDestroy() {
@@ -435,6 +466,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 설정에서 테마를 바꾸고 돌아왔을 수 있다
+        updateThemeColorsIfChanged()
         isOpeningOwnScreen = false
         isAutoPipSuppressed = false
         updatePipParams()

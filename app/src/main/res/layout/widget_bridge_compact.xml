@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 홈 화면 위젯 작은 모양 (1줄 높이). 위젯에서 쓸 수 있는 뷰만 사용한다 (점은 View 대신 ImageView) -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widgetRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -91,7 +92,9 @@
         android:background="@drawable/bg_widget_button"
         android:contentDescription="송신 시작"
         android:padding="9dp"
-        android:src="@drawable/ic_pip_start" />
+        android:src="@drawable/ic_pip_start"
+        android:tint="@color/text_primary"
+        tools:ignore="UseAppTint" />
 
     <ImageView
         android:id="@+id/btnWidgetExit"
@@ -101,5 +104,7 @@
         android:background="@drawable/bg_widget_button"
         android:contentDescription="앱 종료"
         android:padding="9dp"
-        android:src="@drawable/ic_pip_exit" />
+        android:src="@drawable/ic_pip_exit"
+        android:tint="@color/text_primary"
+        tools:ignore="UseAppTint" />
 </LinearLayout>

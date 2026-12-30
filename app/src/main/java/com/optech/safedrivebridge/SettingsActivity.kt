@@ -47,6 +47,7 @@ class SettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        AppTheme.applyWindowColors(this)
         SystemBarInsets.applyPadding(binding.root)
         setupSettingsTabs()
         prefs = BridgePrefs(this)
@@ -64,6 +65,12 @@ class SettingsActivity : AppCompatActivity() {
         binding.swRearCamDecel.isChecked = prefs.decelForRearCam
         binding.swMuteTmap.isChecked = prefs.muteTmapVoice
         binding.rgLeaveAction.check(if (prefs.autoPipOnLeave) R.id.rbLeavePip else R.id.rbLeaveBackground)
+        val checkedThemeButtonId = when (prefs.themeMode) {
+            AppThemeMode.DARK   -> R.id.rbThemeDark
+            AppThemeMode.LIGHT  -> R.id.rbThemeLight
+            AppThemeMode.SYSTEM -> R.id.rbThemeSystem
+        }
+        binding.rgThemeMode.check(checkedThemeButtonId)
         binding.swAutoStart.isChecked = prefs.autoStartOnLaunch
         binding.swAutoExitDisconnected.isChecked = prefs.autoExitWhenDisconnected
         binding.swAutoRestartTmap.isChecked = prefs.autoRestartTmapWhenStalled
@@ -112,6 +119,7 @@ class SettingsActivity : AppCompatActivity() {
             prefs.autoExitWhenDisconnected = binding.swAutoExitDisconnected.isChecked
             prefs.autoRestartTmapWhenStalled = binding.swAutoRestartTmap.isChecked
             prefs.receiveCarData = binding.swReceiveCarData.isChecked
+            saveThemeMode()
 
             // Tmap 위치 보조(차량 GPS)는 Tmap 을 시작할 때 정해져, 실행 중에 켜면 앱을 다시 켜야 적용된다
             val isCarLocationAidPending = binding.swReceiveCarData.isChecked && !CarLocationHub.isTmapProviderRequested
@@ -127,6 +135,19 @@ class SettingsActivity : AppCompatActivity() {
 
         setupLogSection()
         setupApiKeyTest()
+    }
+
+    /** 테마가 바뀌었으면 저장하고 앱 화면(돌아가면 색이 바뀜)과 홈 화면 위젯에 바로 적용 */
+    private fun saveThemeMode() {
+        val selectedThemeMode = when (binding.rgThemeMode.checkedRadioButtonId) {
+            R.id.rbThemeLight  -> AppThemeMode.LIGHT
+            R.id.rbThemeSystem -> AppThemeMode.SYSTEM
+            else               -> AppThemeMode.DARK
+        }
+        if (selectedThemeMode == prefs.themeMode) return
+        prefs.themeMode = selectedThemeMode
+        AppTheme.apply(selectedThemeMode)
+        BridgeWidgetUpdater.refresh(this, isForced = true)
     }
 
     /** 키 입력란 오른쪽 "연동 테스트" → 키 아래에 결과 표시 */

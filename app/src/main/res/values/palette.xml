@@ -1,0 +1,30 @@
+<resources>
+    <!--
+      테마별 실제 색 값. 화면·레이아웃에서는 직접 쓰지 말고 colors.xml 의 이름(card_background 등)을 쓴다.
+      휴대폰 설정과 관계없이 한쪽 색으로 고정해야 하는 곳(위젯, 시작 화면)에서만 직접 쓴다.
+    -->
+
+    <!-- 어두운 테마: 라인 · 다크 네온 팔레트 (앱 아이콘과 같은 색) -->
+    <color name="dark_screen_background">#0B0F19</color>
+    <color name="dark_card_background">#131A2A</color>
+    <color name="dark_card_border">#232C3D</color>
+    <color name="dark_accent_blue">#22D3EE</color>
+    <color name="dark_accent_green">#34D399</color>
+    <color name="dark_accent_amber">#FBBF24</color>
+    <color name="dark_accent_red">#FB7185</color>
+    <color name="dark_text_primary">#F1F5F9</color>
+    <color name="dark_text_secondary">#94A3B8</color>
+    <color name="dark_text_on_accent">#06121A</color>
+
+    <!-- 밝은 테마: 흰 카드에서도 읽히도록 포인트색을 진하게 (흰 배경 대비 4.5:1 이상) -->
+    <color name="light_screen_background">#EEF2F7</color>
+    <color name="light_card_background">#FFFFFF</color>
+    <color name="light_card_border">#D3DCE8</color>
+    <color name="light_accent_blue">#0E7490</color>
+    <color name="light_accent_green">#047857</color>
+    <color name="light_accent_amber">#A34A06</color>
+    <color name="light_accent_red">#BE123C</color>
+    <color name="light_text_primary">#0F172A</color>
+    <color name="light_text_secondary">#475569</color>
+    <color name="light_text_on_accent">#FFFFFF</color>
+</resources>

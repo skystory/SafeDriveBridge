@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 위젯 버튼 바탕: 휴대폰 설정과 관계없이 고정된 테마 색 -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#40808080">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/dark_card_border" />
+            <corners android:radius="12dp" />
+        </shape>
+    </item>
+</ripple>

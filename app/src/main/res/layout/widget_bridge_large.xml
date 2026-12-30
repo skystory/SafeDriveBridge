@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 홈 화면 위젯 큰 모양 (2줄 이상 높이). PIP 창과 같은 배치: 위 = 연결 상태, 아래 = 제한속도 · 카메라 · 도로명 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widgetRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -43,7 +44,9 @@
             android:background="@drawable/bg_widget_button"
             android:contentDescription="송신 시작"
             android:padding="9dp"
-            android:src="@drawable/ic_pip_start" />
+            android:src="@drawable/ic_pip_start"
+            android:tint="@color/text_primary"
+            tools:ignore="UseAppTint" />
 
         <ImageView
             android:id="@+id/btnWidgetExit"
@@ -53,7 +56,9 @@
             android:background="@drawable/bg_widget_button"
             android:contentDescription="앱 종료"
             android:padding="9dp"
-            android:src="@drawable/ic_pip_exit" />
+            android:src="@drawable/ic_pip_exit"
+            android:tint="@color/text_primary"
+            tools:ignore="UseAppTint" />
     </LinearLayout>
 
     <LinearLayout

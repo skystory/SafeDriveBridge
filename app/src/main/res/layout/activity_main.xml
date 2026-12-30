@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark">
+    android:background="@color/screen_background">
 
     <!-- 일반 모드 UI -->
     <LinearLayout
@@ -39,7 +39,7 @@
                 android:id="@+id/btnSettings"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:backgroundTint="@color/card_dark"
+                android:backgroundTint="@color/card_background"
                 android:text="설정"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
@@ -357,7 +357,7 @@
         android:id="@+id/pipContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/bg_dark"
+        android:background="@color/screen_background"
         android:gravity="center"
         android:orientation="vertical"
         android:padding="10dp"
