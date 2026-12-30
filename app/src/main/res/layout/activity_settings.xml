@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/screen_background"
@@ -8,48 +7,38 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="60dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="12dp">
+        android:paddingHorizontal="@dimen/screen_padding">
 
-        <Button
+        <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:backgroundTint="@color/card_background"
-            android:text="뒤로"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
+            style="@style/Widget.SafeDriveBridge.IconButton"
+            android:contentDescription="뒤로"
+            android:src="@drawable/ic_back" />
 
         <TextView
+            style="@style/Text.SafeDriveBridge.ScreenTitle"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
             android:layout_weight="1"
-            android:text="설정"
-            android:textColor="@color/text_primary"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+            android:text="설정" />
     </LinearLayout>
 
     <!-- 설정 종류별 탭: 연결 / 안전정보 / 앱 동작 / 로그 -->
-    <com.google.android.material.tabs.TabLayout
-        android:id="@+id/tabSettings"
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/screen_background"
-        app:tabGravity="fill"
-        app:tabIndicatorColor="@color/accent_blue"
-        app:tabMode="fixed"
-        app:tabRippleColor="@android:color/transparent"
-        app:tabSelectedTextColor="@color/accent_blue"
-        app:tabTextColor="@color/text_secondary" />
+        android:layout_height="44dp"
+        android:layout_marginHorizontal="@dimen/screen_padding"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/bg_tabs"
+        android:padding="4dp">
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/card_border" />
+        <com.google.android.material.tabs.TabLayout
+            android:id="@+id/tabSettings"
+            style="@style/Widget.SafeDriveBridge.Tabs" />
+    </FrameLayout>
 
     <ScrollView
         android:id="@+id/svSettings"
@@ -61,9 +50,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:paddingHorizontal="@dimen/screen_padding"
+            android:paddingTop="12dp">
 
-            <!-- 연결: Tmap App Key, OPTECH IP, 송신 네트워크 -->
+            <!-- 연결: Tmap App Key, OPTECH IP, 송신 네트워크, 차량 연동 -->
             <LinearLayout
                 android:id="@+id/sectionConnection"
                 android:layout_width="match_parent"
@@ -72,165 +62,116 @@
                 android:visibility="gone">
 
                 <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Tmap API App Key"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    style="@style/Text.SafeDriveBridge.GroupLabel"
+                    android:text="Tmap" />
 
-                <!-- 키 입력 + 연동 테스트 -->
                 <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    style="@style/Card.SafeDriveBridge.Settings">
 
-                    <EditText
-                        android:id="@+id/etSettingsApiKey"
-                        android:layout_width="0dp"
-                        android:layout_height="46dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_card"
-                        android:hint="SK Open API / Tmap App Key"
-                        android:inputType="textNoSuggestions"
-                        android:paddingHorizontal="12dp"
-                        android:singleLine="true"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_secondary"
-                        android:textSize="14sp" />
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Title"
+                        android:text="API App Key" />
 
-                    <Button
-                        android:id="@+id/btnTestApiKey"
+                    <!-- 키 입력 + 연동 테스트 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <EditText
+                            android:id="@+id/etSettingsApiKey"
+                            style="@style/Widget.SafeDriveBridge.Input"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
+                            android:hint="SK open API 에서 받은 키"
+                            android:inputType="textNoSuggestions" />
+
+                        <Button
+                            android:id="@+id/btnTestApiKey"
+                            style="@style/Widget.SafeDriveBridge.Button.Tonal"
+                            android:layout_width="wrap_content"
+                            android:layout_height="@dimen/control_height"
+                            android:layout_marginStart="8dp"
+                            android:text="연동 테스트" />
+                    </LinearLayout>
+
+                    <!-- App Key 가 비어 있을 때만: 발급 페이지(SK open API) 링크 -->
+                    <TextView
+                        android:id="@+id/tvTmapKeyIssueLink"
+                        style="@style/Text.SafeDriveBridge.Caption"
                         android:layout_width="wrap_content"
-                        android:layout_height="46dp"
-                        android:layout_marginStart="6dp"
-                        android:backgroundTint="@color/card_background"
-                        android:text="연동 테스트"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp" />
+                        android:layout_marginTop="6dp"
+                        android:background="?attr/selectableItemBackground"
+                        android:paddingVertical="6dp"
+                        android:text="App Key 가 없나요? SK open API 에서 발급받기 ›"
+                        android:textColor="@color/accent_blue"
+                        android:visibility="gone" />
+
+                    <!-- 연동 테스트 결과 (테스트 전에는 숨김) -->
+                    <TextView
+                        android:id="@+id/tvApiKeyStatus"
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginTop="8dp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
                 </LinearLayout>
 
-                <!-- App Key 가 비어 있을 때만: 발급 페이지(SK open API) 링크 -->
                 <TextView
-                    android:id="@+id/tvTmapKeyIssueLink"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:background="?attr/selectableItemBackground"
-                    android:paddingVertical="4dp"
-                    android:text="App Key 가 없나요? SK open API 에서 발급받기 ›"
-                    android:textColor="@color/accent_blue"
-                    android:textSize="12sp"
-                    android:visibility="gone" />
+                    style="@style/Text.SafeDriveBridge.GroupLabel"
+                    android:text="OPTECH" />
 
-                <!-- 연동 테스트 결과 (테스트 전에는 숨김) -->
-                <TextView
-                    android:id="@+id/tvApiKeyStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:textSize="12sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
+                <LinearLayout
+                    style="@style/Card.SafeDriveBridge.Settings">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="OPTECH 기기 IP (선택)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Title"
+                        android:text="기기 IP (선택)" />
 
-                <EditText
-                    android:id="@+id/etSettingsTargetIp"
-                    android:layout_width="match_parent"
-                    android:layout_height="46dp"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_card"
-                    android:hint="비워두면 자동 탐색 (UDP 7705 비콘)"
-                    android:inputType="textUri"
-                    android:paddingHorizontal="12dp"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_secondary"
-                    android:textSize="14sp" />
+                    <EditText
+                        android:id="@+id/etSettingsTargetIp"
+                        style="@style/Widget.SafeDriveBridge.Input"
+                        android:layout_marginTop="10dp"
+                        android:hint="비워두면 자동 탐색 (UDP 7705 비콘)"
+                        android:inputType="textUri" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="송신 네트워크"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    <View style="@style/Divider.SafeDriveBridge" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="안드로이드 오토 Wi-Fi 와 핫스팟을 같이 쓰면 OPTECH 가 붙은 쪽을 고르세요."
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Title"
+                        android:text="송신 네트워크" />
 
-                <RadioGroup
-                    android:id="@+id/rgNetworkMode"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:orientation="vertical">
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginTop="4dp"
+                        android:text="안드로이드 오토 Wi-Fi 와 핫스팟을 같이 쓰면 OPTECH 가 붙은 쪽을 고르세요." />
 
-                    <RadioButton
-                        android:id="@+id/rbNetworkAuto"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:text="자동 (OPTECH IP 가 있는 네트워크 자동 선택)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-
-                    <RadioButton
-                        android:id="@+id/rbNetworkWifi"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:text="Wi-Fi (폰이 접속한 Wi-Fi)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-
-                    <RadioButton
-                        android:id="@+id/rbNetworkHotspot"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:text="핫스팟 (내 폰이 켠 핫스팟)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-                </RadioGroup>
+                    <androidx.appcompat.widget.AppCompatSpinner
+                        android:id="@+id/spNetworkMode"
+                        style="@style/Widget.SafeDriveBridge.SelectBox"
+                        android:contentDescription="송신 네트워크" />
+                </LinearLayout>
 
                 <!-- 차량 연동: 헤드유닛 SafeDriveCarSender 의 차량 GPS·차속 -->
                 <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="차량 연동"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    style="@style/Text.SafeDriveBridge.GroupLabel"
+                    android:text="차량 연동" />
 
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/swReceiveCarData"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:text="차량 데이터 받기 (SafeDriveCarSender)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                <LinearLayout
+                    style="@style/Card.SafeDriveBridge.Settings"
+                    android:paddingVertical="4dp">
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="헤드유닛(NEMESIS)에 SafeDriveCarSender 패키지를 설치해야 합니다. 차량 GPS·차속(UDP 7726)을 받아 메인 화면에 보여 주고, Tmap 속도가 없거나 차속과 10km/h 이상 차이 나면 카메라 거리 보정·제한속도 변화 판단에 차속을 씁니다. 폰 GPS 가 위치를 못 잡을 때(지하주차장·터널)는 차량 GPS 위치를 Tmap 에 넣습니다(앱을 다시 켜면 적용). 폰이 차량 Wi-Fi 에 연결돼 있어야 하며, 켠 뒤 한 번도 받지 못하면 다음 실행 때 자동으로 꺼집니다."
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swReceiveCarData"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="차량 데이터 받기" />
+
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginBottom="8dp"
+                        android:text="헤드유닛(NEMESIS)에 SafeDriveCarSender 패키지를 설치하고, 폰을 차량 Wi-Fi 에 연결해야 합니다. 켠 뒤 한 번도 받지 못하면 다음 실행 때 자동으로 꺼집니다.\n\n· 차량 GPS·차속(UDP 7726)을 메인 화면에 보여 줍니다.\n· Tmap 속도가 없거나 차속과 10km/h 이상 차이 나면 거리 보정에 차속을 씁니다.\n· 지하주차장·터널에서 폰 GPS 가 없으면 차량 GPS 위치를 Tmap 에 넣습니다. (앱을 다시 켜면 적용)" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- 안전정보: 카메라·음성 -->
@@ -241,32 +182,45 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/swIgnoreMobileCam"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:text="이동식 카메라(nSdiType=7) 제외"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                <TextView
+                    style="@style/Text.SafeDriveBridge.GroupLabel"
+                    android:text="단속 카메라" />
 
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/swRearCamDecel"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:text="후면 단속 카메라도 감속 (75·76·86~89)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                <LinearLayout
+                    style="@style/Card.SafeDriveBridge.Settings"
+                    android:paddingVertical="4dp">
 
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/swMuteTmap"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:text="Tmap SDK 음성 안내 음소거"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swIgnoreMobileCam"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="이동식 카메라 제외 (nSdiType=7)" />
+
+                    <View
+                        style="@style/Divider.SafeDriveBridge"
+                        android:layout_marginVertical="0dp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swRearCamDecel"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="후면 단속 카메라도 감속 (75·76·86~89)" />
+                </LinearLayout>
+
+                <TextView
+                    style="@style/Text.SafeDriveBridge.GroupLabel"
+                    android:text="음성" />
+
+                <LinearLayout
+                    style="@style/Card.SafeDriveBridge.Settings"
+                    android:paddingVertical="4dp">
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swMuteTmap"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="Tmap 음성 안내 끄기" />
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- 앱 동작: 화면 테마·나갈 때·자동 종료·Tmap 자동 재시작·자동 시작 -->
+            <!-- 앱 동작: 화면 테마, 나갈 때, 자동 종료·재시작·시작 -->
             <LinearLayout
                 android:id="@+id/sectionAppBehavior"
                 android:layout_width="match_parent"
@@ -274,139 +228,89 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- 화면 테마: 앱 화면·PIP 창·홈 화면 위젯에 함께 적용 -->
                 <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="화면 테마"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    style="@style/Text.SafeDriveBridge.GroupLabel"
+                    android:text="화면" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="앱 화면, PIP 창, 홈 화면 위젯에 함께 적용됩니다. (Tmap 지도 색은 바뀌지 않습니다)"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                <LinearLayout
+                    style="@style/Card.SafeDriveBridge.Settings">
 
-                <RadioGroup
-                    android:id="@+id/rgThemeMode"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:orientation="vertical">
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Title"
+                        android:text="화면 테마" />
 
-                    <RadioButton
-                        android:id="@+id/rbThemeDark"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:text="어둡게"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginTop="4dp"
+                        android:text="앱 화면, PIP 창, 홈 화면 위젯에 함께 적용됩니다. (Tmap 지도 색은 바뀌지 않습니다)" />
 
-                    <RadioButton
-                        android:id="@+id/rbThemeLight"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:text="밝게"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
+                    <androidx.appcompat.widget.AppCompatSpinner
+                        android:id="@+id/spThemeMode"
+                        style="@style/Widget.SafeDriveBridge.SelectBox"
+                        android:contentDescription="화면 테마" />
 
-                    <RadioButton
-                        android:id="@+id/rbThemeSystem"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:text="휴대폰 설정 따르기 (다크 모드에 맞춤)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-                </RadioGroup>
+                    <View style="@style/Divider.SafeDriveBridge" />
 
-                <!-- 홈 버튼·다른 앱 전환 시 동작 (송신 중일 때) -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="앱에서 나갈 때 (홈 버튼·다른 앱 전환)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    <!-- 홈 버튼·다른 앱 전환 시 동작 (송신 중일 때) -->
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Title"
+                        android:text="앱에서 나갈 때" />
+
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginTop="4dp"
+                        android:text="홈 버튼이나 다른 앱으로 바꿀 때의 동작입니다. 어느 쪽이든 송신은 계속됩니다." />
+
+                    <androidx.appcompat.widget.AppCompatSpinner
+                        android:id="@+id/spLeaveAction"
+                        style="@style/Widget.SafeDriveBridge.SelectBox"
+                        android:contentDescription="앱에서 나갈 때" />
+                </LinearLayout>
 
                 <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="어느 쪽이든 송신은 계속됩니다. 백그라운드로 두면 알림으로 다시 열 수 있습니다."
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    style="@style/Text.SafeDriveBridge.GroupLabel"
+                    android:text="자동 동작" />
 
-                <RadioGroup
-                    android:id="@+id/rgLeaveAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:orientation="vertical">
+                <LinearLayout
+                    style="@style/Card.SafeDriveBridge.Settings"
+                    android:paddingVertical="4dp">
 
-                    <RadioButton
-                        android:id="@+id/rbLeavePip"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:text="PIP 창으로 전환 (작은 창으로 계속 보기)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swAutoStart"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="앱을 켜면 자동으로 시작" />
 
-                    <RadioButton
-                        android:id="@+id/rbLeaveBackground"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:text="백그라운드로 실행 (화면 없이 송신만)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-                </RadioGroup>
+                    <View
+                        style="@style/Divider.SafeDriveBridge"
+                        android:layout_marginVertical="0dp" />
 
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/swAutoExitDisconnected"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:maxLines="1"
-                    android:text="OPTECH 와 연결이 없으면 앱 자동 종료"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swAutoExitDisconnected"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="연결이 없으면 앱 자동 종료" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="시작 후 5분 동안 한 번도 연결되지 않거나, 백그라운드에서 5분 이상 끊기면 종료합니다. (PIP 창이 떠 있으면 백그라운드로 보지 않음)"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginBottom="8dp"
+                        android:text="시작 후 5분 동안 한 번도 연결되지 않거나, 백그라운드에서 5분 이상 끊기면 종료합니다. (PIP 창이 떠 있으면 백그라운드로 보지 않음)" />
 
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/swAutoRestartTmap"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:maxLines="1"
-                    android:text="Tmap 데이터가 끊기면 자동 재시작"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                    <View
+                        style="@style/Divider.SafeDriveBridge"
+                        android:layout_marginVertical="0dp" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="폰 GPS 는 잡히는데 Tmap 안전정보가 30초 넘게 오지 않으면 Tmap 안전운행을 다시 시작합니다. (1분에 한 번까지)"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swAutoRestartTmap"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="Tmap 데이터가 끊기면 자동 재시작" />
 
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/swAutoStart"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:text="앱 실행 시 자동 연결 시작"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginBottom="8dp"
+                        android:text="폰 GPS 는 잡히는데 Tmap 안전정보가 30초 넘게 오지 않으면 Tmap 안전운행을 다시 시작합니다. (1분에 한 번까지)" />
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- 로그: 스위치는 바로 적용 -->
+            <!-- 로그: 스위치는 바로 적용 (저장 버튼 없음) -->
             <LinearLayout
                 android:id="@+id/sectionLog"
                 android:layout_width="match_parent"
@@ -414,100 +318,86 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- 로그 스위치는 바로 적용 (저장 버튼 없음) -->
                 <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="로그 (켜고 끄면 바로 적용)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/swLogEnabled"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:maxLines="1"
-                    android:text="로그 기록 사용"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="최근 7일치만 보관하고, 이전 기록은 자동으로 삭제합니다."
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-                <!-- 상세 로그: 로그 기록이 켜져 있을 때만 켤 수 있음 -->
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/swVerboseLog"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:layout_marginTop="4dp"
-                    android:maxLines="1"
-                    android:text="상세 로그"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="1초마다 Tmap 원본 값과 OPTECH 로 보낸 값을 남깁니다. 문제를 확인할 때만 켜 주세요. (1시간에 약 2MB)"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/tvLogSize"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="누적 로그: 0 KB"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    style="@style/Text.SafeDriveBridge.GroupLabel"
+                    android:text="로그 (켜고 끄면 바로 적용)" />
 
                 <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="4dp"
-                    android:orientation="horizontal">
+                    style="@style/Card.SafeDriveBridge.Settings"
+                    android:paddingVertical="4dp">
 
-                    <Button
-                        android:id="@+id/btnExportLog"
-                        android:layout_width="0dp"
-                        android:layout_height="46dp"
-                        android:layout_weight="1"
-                        android:backgroundTint="@color/card_background"
-                        android:text="로그 파일 다운로드"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp" />
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swLogEnabled"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="로그 기록 사용" />
 
-                    <Button
-                        android:id="@+id/btnClearLog"
-                        android:layout_width="wrap_content"
-                        android:layout_height="46dp"
-                        android:layout_marginStart="8dp"
-                        android:backgroundTint="@color/card_background"
-                        android:text="로그 삭제"
-                        android:textColor="@color/accent_red"
-                        android:textSize="13sp" />
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginBottom="8dp"
+                        android:text="최근 7일치만 보관하고, 이전 기록은 자동으로 삭제합니다." />
+
+                    <View
+                        style="@style/Divider.SafeDriveBridge"
+                        android:layout_marginVertical="0dp" />
+
+                    <!-- 상세 로그: 로그 기록이 켜져 있을 때만 켤 수 있음 -->
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swVerboseLog"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="상세 로그" />
+
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginBottom="8dp"
+                        android:text="1초마다 Tmap 원본 값과 OPTECH 로 보낸 값을 남깁니다. 문제를 확인할 때만 켜 주세요. (1시간에 약 2MB)" />
+
+                    <View
+                        style="@style/Divider.SafeDriveBridge"
+                        android:layout_marginVertical="0dp" />
+
+                    <TextView
+                        android:id="@+id/tvLogSize"
+                        style="@style/Text.SafeDriveBridge.Body"
+                        android:layout_marginTop="14dp"
+                        android:text="누적 로그: 0 KB" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:layout_marginBottom="12dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnExportLog"
+                            style="@style/Widget.SafeDriveBridge.Button.Tonal"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/control_height"
+                            android:layout_weight="1"
+                            android:text="로그 파일 다운로드" />
+
+                        <Button
+                            android:id="@+id/btnClearLog"
+                            style="@style/Widget.SafeDriveBridge.Button.Tonal"
+                            android:layout_width="wrap_content"
+                            android:layout_height="@dimen/control_height"
+                            android:layout_marginStart="8dp"
+                            android:text="로그 삭제"
+                            android:textColor="@color/accent_red" />
+                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
 
             <!-- 앱 버전: 맨 아래 오른쪽 구석에 작게 -->
             <TextView
                 android:id="@+id/tvAppVersion"
+                style="@style/Text.SafeDriveBridge.Caption"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
                 android:layout_gravity="end"
                 android:layout_marginBottom="8dp"
                 android:background="?attr/selectableItemBackground"
-                android:padding="6dp"
-                android:gravity="end"
-                android:text="v1.0.0"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
-
+                android:padding="8dp"
+                android:text="v1.0.0" />
         </LinearLayout>
     </ScrollView>
 
@@ -518,18 +408,14 @@
         android:layout_height="wrap_content"
         android:background="@color/screen_background"
         android:orientation="vertical"
-        android:paddingHorizontal="16dp"
+        android:paddingHorizontal="@dimen/screen_padding"
         android:paddingTop="8dp"
-        android:paddingBottom="12dp">
+        android:paddingBottom="@dimen/card_gap">
 
         <Button
             android:id="@+id/btnSaveSettings"
             android:layout_width="match_parent"
-            android:layout_height="50dp"
-            android:backgroundTint="@color/accent_blue"
-            android:text="저장"
-            android:textColor="@color/text_on_accent"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:layout_height="@dimen/button_height"
+            android:text="저장" />
     </LinearLayout>
 </LinearLayout>

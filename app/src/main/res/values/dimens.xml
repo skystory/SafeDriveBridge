@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 화면 전체가 함께 쓰는 크기. 모서리: 카드 > 버튼·입력칸 순으로 작아진다 -->
+    <dimen name="corner_card">20dp</dimen>
+    <dimen name="corner_control">14dp</dimen>
+    <dimen name="corner_dialog">24dp</dimen>
+
+    <!-- 여백 -->
+    <dimen name="screen_padding">16dp</dimen>
+    <dimen name="card_padding">16dp</dimen>
+    <dimen name="card_gap">12dp</dimen>
+
+    <!-- 누르는 것들의 높이 -->
+    <dimen name="button_height">52dp</dimen>
+    <dimen name="control_height">48dp</dimen>
+    <dimen name="switch_row_height">52dp</dimen>
+</resources>

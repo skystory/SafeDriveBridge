@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 선택 상자 목록: 지금 고른 항목은 포인트색 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="@color/accent_blue" android:state_checked="true" />
+    <item android:color="@color/text_primary" />
+</selector>

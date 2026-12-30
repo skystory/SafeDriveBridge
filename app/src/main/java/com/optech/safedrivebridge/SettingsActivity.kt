@@ -8,11 +8,13 @@ import android.os.Bundle
 import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.tabs.TabLayout
 import com.optech.safedrivebridge.databinding.ActivitySettingsBinding
 import kotlinx.coroutines.Dispatchers
@@ -55,22 +57,12 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.etSettingsApiKey.setText(prefs.tmapApiKey)
         binding.etSettingsTargetIp.setText(prefs.targetIp)
-        val checkedNetworkButtonId = when (prefs.networkMode) {
-            BridgeNetworkMode.AUTO    -> R.id.rbNetworkAuto
-            BridgeNetworkMode.WIFI    -> R.id.rbNetworkWifi
-            BridgeNetworkMode.HOTSPOT -> R.id.rbNetworkHotspot
-        }
-        binding.rgNetworkMode.check(checkedNetworkButtonId)
+        setupSelectBox(binding.spNetworkMode, NETWORK_MODE_OPTIONS, prefs.networkMode)
         binding.swIgnoreMobileCam.isChecked = prefs.ignoreMobileCam
         binding.swRearCamDecel.isChecked = prefs.decelForRearCam
         binding.swMuteTmap.isChecked = prefs.muteTmapVoice
-        binding.rgLeaveAction.check(if (prefs.autoPipOnLeave) R.id.rbLeavePip else R.id.rbLeaveBackground)
-        val checkedThemeButtonId = when (prefs.themeMode) {
-            AppThemeMode.DARK   -> R.id.rbThemeDark
-            AppThemeMode.LIGHT  -> R.id.rbThemeLight
-            AppThemeMode.SYSTEM -> R.id.rbThemeSystem
-        }
-        binding.rgThemeMode.check(checkedThemeButtonId)
+        setupSelectBox(binding.spLeaveAction, PIP_ON_LEAVE_OPTIONS, prefs.autoPipOnLeave)
+        setupSelectBox(binding.spThemeMode, THEME_MODE_OPTIONS, prefs.themeMode)
         binding.swAutoStart.isChecked = prefs.autoStartOnLaunch
         binding.swAutoExitDisconnected.isChecked = prefs.autoExitWhenDisconnected
         binding.swAutoRestartTmap.isChecked = prefs.autoRestartTmapWhenStalled
@@ -106,15 +98,11 @@ class SettingsActivity : AppCompatActivity() {
 
             prefs.tmapApiKey = newKey
             prefs.targetIp = newTargetIp
-            prefs.networkMode = when (binding.rgNetworkMode.checkedRadioButtonId) {
-                R.id.rbNetworkWifi    -> BridgeNetworkMode.WIFI
-                R.id.rbNetworkHotspot -> BridgeNetworkMode.HOTSPOT
-                else                  -> BridgeNetworkMode.AUTO
-            }
+            prefs.networkMode = selectedValueOf(binding.spNetworkMode, NETWORK_MODE_OPTIONS)
             prefs.ignoreMobileCam = binding.swIgnoreMobileCam.isChecked
             prefs.decelForRearCam = binding.swRearCamDecel.isChecked
             prefs.muteTmapVoice = binding.swMuteTmap.isChecked
-            prefs.autoPipOnLeave = binding.rgLeaveAction.checkedRadioButtonId == R.id.rbLeavePip
+            prefs.autoPipOnLeave = selectedValueOf(binding.spLeaveAction, PIP_ON_LEAVE_OPTIONS)
             prefs.autoStartOnLaunch = binding.swAutoStart.isChecked
             prefs.autoExitWhenDisconnected = binding.swAutoExitDisconnected.isChecked
             prefs.autoRestartTmapWhenStalled = binding.swAutoRestartTmap.isChecked
@@ -137,13 +125,21 @@ class SettingsActivity : AppCompatActivity() {
         setupApiKeyTest()
     }
 
+    /** 선택 상자에 항목을 채우고 지금 설정값을 고른다. options 는 (저장할 값, 보이는 이름) */
+    private fun <T> setupSelectBox(selectBox: Spinner, options: List<Pair<T, String>>, currentValue: T) {
+        val optionLabels = options.map { (_, optionLabel) -> optionLabel }
+        selectBox.adapter = ArrayAdapter(this, R.layout.item_select_box, optionLabels).apply {
+            setDropDownViewResource(R.layout.item_select_option)
+        }
+        selectBox.setSelection(options.indexOfFirst { (optionValue, _) -> optionValue == currentValue }.coerceAtLeast(0))
+    }
+
+    private fun <T> selectedValueOf(selectBox: Spinner, options: List<Pair<T, String>>): T =
+        options[selectBox.selectedItemPosition.coerceIn(options.indices)].first
+
     /** 테마가 바뀌었으면 저장하고 앱 화면(돌아가면 색이 바뀜)과 홈 화면 위젯에 바로 적용 */
     private fun saveThemeMode() {
-        val selectedThemeMode = when (binding.rgThemeMode.checkedRadioButtonId) {
-            R.id.rbThemeLight  -> AppThemeMode.LIGHT
-            R.id.rbThemeSystem -> AppThemeMode.SYSTEM
-            else               -> AppThemeMode.DARK
-        }
+        val selectedThemeMode = selectedValueOf(binding.spThemeMode, THEME_MODE_OPTIONS)
         if (selectedThemeMode == prefs.themeMode) return
         prefs.themeMode = selectedThemeMode
         AppTheme.apply(selectedThemeMode)
@@ -263,7 +259,7 @@ class SettingsActivity : AppCompatActivity() {
      * 헤드유닛에서 한 번이라도 받은 뒤로는 띄우지 않는다.
      */
     private fun showCarPackageRequiredNotice() {
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("헤드유닛 패키지 설치 필요")
             .setMessage(
                 "차량 데이터는 헤드유닛(NEMESIS)에 SafeDriveCarSender 패키지를 반드시 설치해야 받을 수 있습니다.\n\n" +
@@ -314,7 +310,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         binding.btnClearLog.setOnClickListener {
-            AlertDialog.Builder(this)
+            MaterialAlertDialogBuilder(this)
                 .setTitle("로그 삭제")
                 .setMessage("지금까지 쌓인 로그를 모두 지웁니다. 되돌릴 수 없습니다.")
                 .setPositiveButton("삭제") { _, _ ->
@@ -366,6 +362,23 @@ class SettingsActivity : AppCompatActivity() {
     companion object {
         /** Tmap App Key 를 발급받는 곳 (SK open API: 회원가입 → 프로젝트 생성 → TMAP 상품 신청 → Key 확인) */
         private const val TMAP_KEY_ISSUE_URL = "https://openapi.sk.com/"
+        /** 선택 상자 항목 (저장할 값, 보이는 이름) */
+        private val THEME_MODE_OPTIONS = listOf(
+            AppThemeMode.DARK   to "어둡게",
+            AppThemeMode.LIGHT  to "밝게",
+            AppThemeMode.SYSTEM to "휴대폰 설정 따르기 (다크 모드에 맞춤)"
+        )
+        private val NETWORK_MODE_OPTIONS = listOf(
+            BridgeNetworkMode.AUTO    to "자동 (OPTECH 가 있는 네트워크)",
+            BridgeNetworkMode.WIFI    to "Wi-Fi · Direct (접속한 네트워크)",
+            BridgeNetworkMode.HOTSPOT to "핫스팟 (내 폰이 켠 핫스팟)"
+        )
+        /** 앱에서 나갈 때 PIP 창으로 바꿀지 (true = PIP 창) */
+        private val PIP_ON_LEAVE_OPTIONS = listOf(
+            true  to "PIP 창으로 전환 (작은 창)",
+            false to "백그라운드로 실행 (화면 없이 송신만)"
+        )
+
         /** App Key·OPTECH IP 입력칸이 있는 탭 */
         private const val CONNECTION_TAB_INDEX = 0
     }

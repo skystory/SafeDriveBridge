@@ -26,12 +26,12 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.optech.safedrivebridge.databinding.ActivityMainBinding
 import com.tmapmobility.tmap.tmapsdk.ui.data.LocationInitParam
 import com.tmapmobility.tmap.tmapsdk.ui.data.MapSetting
@@ -373,7 +373,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             "앱을 종료할까요?"
         }
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("앱 종료")
             .setMessage(dialogMessage)
             .setPositiveButton("종료") { _, _ -> exitApp() }
@@ -388,7 +388,7 @@ class MainActivity : AppCompatActivity() {
             exitApp()
             return
         }
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("앱 종료")
             .setMessage("OPTECH 로 송신 중입니다.\n앱을 종료하면 송신도 멈춥니다.")
             .setPositiveButton("종료") { _, _ -> exitApp() }
@@ -658,7 +658,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("배터리 사용을 '제한 없음'으로 설정해 주세요")
             .setMessage(
                 "지금은 배터리 최적화 대상이라 백그라운드나 화면이 꺼졌을 때 " +
@@ -721,7 +721,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             "지금은 '앱 사용 중에만 허용'이라 백그라운드나 PIP 일 때 위치가 끊겨 Tmap 안전정보가 멈출 수 있습니다."
         }
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("위치 권한을 '항상 허용'으로 설정해 주세요")
             .setMessage(
                 "$currentStateText\n\n" +
@@ -987,7 +987,7 @@ class MainActivity : AppCompatActivity() {
             binding.btnStartStop.setBackgroundColor(ContextCompat.getColor(this, R.color.accent_red))
         } else {
             binding.btnStartStop.text = "시작"
-            binding.btnStartStop.setBackgroundColor(ContextCompat.getColor(this, R.color.accent_green))
+            binding.btnStartStop.setBackgroundColor(ContextCompat.getColor(this, R.color.accent_blue))
         }
 
         // PIP 창 (홈 화면 위젯과 같은 문구를 쓴다)
@@ -1027,26 +1027,26 @@ class MainActivity : AppCompatActivity() {
         // 도로/안전정보
         binding.tvRoadLimit.text = bridgeSummary.roadLimitText
 
-        val roadNameDisplay = navi.roadName.ifBlank { "-" }
+        val roadNameDisplay = navi.roadName.ifBlank { "도로 정보 없음" }
         val drivingConditionSuffix = when {
             navi.isTunnel         -> " · 터널/지하차도"
             navi.isGpsLost        -> " · GPS 끊김"
             navi.isMapMatchFailed -> " · 위치 불안정"
             else                  -> ""
         }
-        binding.tvRoadName.text = "도로명: $roadNameDisplay$drivingConditionSuffix"
+        binding.tvRoadName.text = "$roadNameDisplay$drivingConditionSuffix"
 
-        if (navi.hasCamera) {
-            binding.tvCameraInfo.text = "${OptechNaviState.sdiTypeLabel(navi.sdiType)} · ${bridgeSummary.cameraText}"
+        binding.tvCameraInfo.text = if (navi.hasCamera) {
+            "${OptechNaviState.sdiTypeLabel(navi.sdiType)} · ${bridgeSummary.cameraText}"
         } else {
-            binding.tvCameraInfo.text = "단속/방지턱: 없음"
+            bridgeSummary.cameraText
         }
 
         binding.tvSectionInfo.text = if (navi.sdiBlockDist > 0) {
             val blkSpd = if (navi.sdiBlockSpeed > 0) "${navi.sdiBlockSpeed}km/h · " else ""
-            "구간단속: $blkSpd${BridgeSummary.formatDistance(navi.sdiBlockDist)} 남음"
+            "구간단속 $blkSpd${BridgeSummary.formatDistance(navi.sdiBlockDist)} 남음"
         } else {
-            "구간단속: 없음"
+            "구간단속 없음"
         }
 
         // PIP 시작/중지 아이콘은 서비스 상태가 바뀔 때만 갱신 (패킷마다 갱신하지 않음)

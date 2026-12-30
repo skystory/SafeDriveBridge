@@ -5,9 +5,11 @@
     -->
 
     <!-- 어두운 테마: 라인 · 다크 네온 팔레트 (앱 아이콘과 같은 색) -->
-    <color name="dark_screen_background">#0B0F19</color>
-    <color name="dark_card_background">#131A2A</color>
-    <color name="dark_card_border">#232C3D</color>
+    <color name="dark_screen_background">#0A0E17</color>
+    <color name="dark_card_background">#141A28</color>
+    <color name="dark_card_border">#212A3B</color>
+    <color name="dark_control_background">#222C3F</color>
+    <color name="dark_tab_selected_background">#35425C</color>
     <color name="dark_accent_blue">#22D3EE</color>
     <color name="dark_accent_green">#34D399</color>
     <color name="dark_accent_amber">#FBBF24</color>
@@ -17,9 +19,11 @@
     <color name="dark_text_on_accent">#06121A</color>
 
     <!-- 밝은 테마: 흰 카드에서도 읽히도록 포인트색을 진하게 (흰 배경 대비 4.5:1 이상) -->
-    <color name="light_screen_background">#EEF2F7</color>
+    <color name="light_screen_background">#F2F4F8</color>
     <color name="light_card_background">#FFFFFF</color>
-    <color name="light_card_border">#D3DCE8</color>
+    <color name="light_card_border">#E3E8F0</color>
+    <color name="light_control_background">#E9EEF5</color>
+    <color name="light_tab_selected_background">#FFFFFF</color>
     <color name="light_accent_blue">#0E7490</color>
     <color name="light_accent_green">#047857</color>
     <color name="light_accent_amber">#A34A06</color>

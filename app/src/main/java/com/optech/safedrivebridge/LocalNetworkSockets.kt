@@ -63,7 +63,10 @@ class LocalNetworkSockets(context: Context) {
          */
         val isHotspot: Boolean get() = kind == LinkKind.HOTSPOT || isHotspotInterfaceName(interfaceName)
 
-        val displayLabel: String get() = "${if (isHotspot) LinkKind.HOTSPOT.label else kind.label}($interfaceName $localIp)"
+        /** 화면·로그에 보이는 네트워크 이름 */
+        val typeLabel: String get() = networkTypeLabel(localIp, isHotspot)
+
+        val displayLabel: String get() = "$typeLabel($interfaceName $localIp)"
     }
 
     data class SendResult(
@@ -310,9 +313,10 @@ class LocalNetworkSockets(context: Context) {
                 val classification = when {
                     !networkInterface.isUp      -> "꺼짐"
                     ipv4Descriptions.isEmpty()  -> "IPv4없음"
-                    isHotspotInterfaceName(interfaceName)             -> LinkKind.HOTSPOT.label
-                    wifiNetworkByInterface.containsKey(interfaceName) -> LinkKind.WIFI_CLIENT.label
-                    else                                              -> LinkKind.HOTSPOT.label
+                    else -> networkTypeLabel(
+                        localIp   = ipv4Descriptions.first().substringBefore('/'),
+                        isHotspot = isHotspotInterfaceName(interfaceName) || !wifiNetworkByInterface.containsKey(interfaceName)
+                    )
                 }
                 // IPv4 도 없고 꺼진 인터페이스는 너무 많아 생략
                 if (classification == "꺼짐" && ipv4Descriptions.isEmpty()) continue
@@ -357,6 +361,20 @@ class LocalNetworkSockets(context: Context) {
 
         fun isHotspotInterfaceName(interfaceName: String): Boolean =
             HOTSPOT_INTERFACE_NAME_PATTERN.matches(interfaceName.lowercase())
+
+        /** Wi-Fi Direct 는 안드로이드가 항상 이 대역을 쓴다 (그룹을 만든 기기가 192.168.49.1) */
+        private const val WIFI_DIRECT_IP_PREFIX = "192.168.49."
+        private const val WIFI_DIRECT_LABEL = "Direct"
+
+        /** Wi-Fi Direct 로 연결된 주소인지 (폰이 접속한 쪽이든 만든 쪽이든) */
+        fun isWifiDirectIp(ipText: String): Boolean = ipText.startsWith(WIFI_DIRECT_IP_PREFIX)
+
+        /** 화면·로그에 보이는 네트워크 이름: Direct > 핫스팟 > Wi-Fi */
+        fun networkTypeLabel(localIp: String, isHotspot: Boolean): String = when {
+            isWifiDirectIp(localIp) -> WIFI_DIRECT_LABEL
+            isHotspot               -> LinkKind.HOTSPOT.label
+            else                    -> LinkKind.WIFI_CLIENT.label
+        }
 
         /** 송신에 쓰지 않는 인터페이스 (모바일 데이터·VPN·블루투스 테더링 bt-pan 등. OPTECH 는 Wi-Fi 로만 붙는다) */
         private val EXCLUDED_INTERFACE_KEYWORDS = listOf("rmnet", "ccmni", "wwan", "tun", "ppp", "clat", "dummy", "bt-pan")

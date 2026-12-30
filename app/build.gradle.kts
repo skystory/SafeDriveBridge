@@ -10,15 +10,15 @@ android {
         applicationId = "com.optech.safedrivebridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.0.14"
+        versionCode = 16
+        versionName = "1.0.15"
     }
 
     signingConfigs {
-        // 프로젝트 루트에 debug.keystore 가 있으면 그 키로 서명한다. (PC 가 바뀌어도 같은 서명 → 덮어쓰기 설치 가능)
+        // keystore/debug.keystore 가 있으면 그 키로 서명한다. (PC 가 바뀌어도 같은 서명 → 덮어쓰기 설치 가능)
         // 없으면(git 에서 새로 받은 경우 등) 안드로이드 기본 debug 키(~/.android/debug.keystore)를 쓴다.
-        // debug.keystore 는 .gitignore 로 저장소에 올리지 않는다.
-        val sharedDebugKeystore = rootProject.file("debug.keystore")
+        // keystore 폴더는 .gitignore 로 저장소에 올리지 않는다.
+        val sharedDebugKeystore = rootProject.file("keystore/debug.keystore")
         if (sharedDebugKeystore.exists()) {
             getByName("debug") {
                 storeFile = sharedDebugKeystore

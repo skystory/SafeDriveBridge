@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 꺼져서 못 바꾸는 스위치는 흐리게 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="@color/text_secondary" android:state_enabled="false" />
+    <item android:color="@color/text_primary" />
+</selector>

@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      앱 디자인 규칙. 화면마다 색·크기를 따로 적지 말고 여기 스타일을 쓴다.
+      글자 5단계: ScreenTitle(화면 제목) > Highlight(가장 중요한 값) > Title(항목 이름) > Body(본문) > Caption(설명)
+    -->
+
+    <!-- 글자 -->
+    <style name="Text.SafeDriveBridge" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+    <style name="Text.SafeDriveBridge.Body" />
+    <style name="Text.SafeDriveBridge.ScreenTitle">
+        <item name="android:textSize">20sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="Text.SafeDriveBridge.Highlight">
+        <item name="android:textColor">@color/accent_amber</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="Text.SafeDriveBridge.Title">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="Text.SafeDriveBridge.Caption">
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:lineSpacingExtra">2dp</item>
+    </style>
+    <!-- 설정 화면에서 카드 위에 붙는 묶음 이름 -->
+    <style name="Text.SafeDriveBridge.GroupLabel">
+        <item name="android:layout_marginStart">4dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <!-- 제한속도 표지판 (두 테마 모두 흰 바탕에 검은 숫자) -->
+    <style name="Text.SafeDriveBridge.SpeedSign">
+        <item name="android:background">@drawable/bg_speed_circle</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:text">--</item>
+        <item name="android:textColor">#111827</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- 카드와 구분선 -->
+    <style name="Card.SafeDriveBridge" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/bg_card</item>
+        <item name="android:orientation">vertical</item>
+        <!-- padding 으로 적으면 카드마다 위아래 여백만 따로 바꿀 수 없어 나눠 적는다 -->
+        <item name="android:paddingHorizontal">@dimen/card_padding</item>
+        <item name="android:paddingVertical">@dimen/card_padding</item>
+    </style>
+    <!-- 설정 카드: 아래에 다음 묶음과의 간격 -->
+    <style name="Card.SafeDriveBridge.Settings">
+        <item name="android:layout_marginBottom">20dp</item>
+    </style>
+    <style name="Divider.SafeDriveBridge" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_marginTop">12dp</item>
+        <item name="android:layout_marginBottom">12dp</item>
+        <item name="android:background">@color/card_border</item>
+    </style>
+
+    <!-- 버튼: 주요 동작 = 포인트색(기본), 그 밖 = Tonal(은은한 바탕) -->
+    <style name="Widget.SafeDriveBridge.Button" parent="Widget.MaterialComponents.Button.UnelevatedButton">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="cornerRadius">@dimen/corner_control</item>
+        <item name="backgroundTint">@color/accent_blue</item>
+        <item name="android:textColor">@color/text_on_accent</item>
+    </style>
+    <style name="Widget.SafeDriveBridge.Button.Tonal">
+        <item name="android:textSize">14sp</item>
+        <item name="backgroundTint">@color/control_background</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="rippleColor">@color/control_ripple</item>
+    </style>
+    <!-- 둥근 아이콘 버튼 (뒤로·설정) -->
+    <style name="Widget.SafeDriveBridge.IconButton" parent="">
+        <item name="android:layout_width">44dp</item>
+        <item name="android:layout_height">44dp</item>
+        <item name="android:background">@drawable/bg_icon_button</item>
+        <item name="android:padding">10dp</item>
+        <item name="android:scaleType">fitCenter</item>
+    </style>
+
+    <!-- 입력칸 -->
+    <style name="Widget.SafeDriveBridge.Input" parent="Widget.AppCompat.EditText">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">@dimen/control_height</item>
+        <item name="android:background">@drawable/bg_input</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textColorHint">@color/text_secondary</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <!-- 선택 상자 (누르면 아래로 목록이 펼쳐짐) -->
+    <style name="Widget.SafeDriveBridge.SelectBox" parent="Widget.AppCompat.Spinner">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">@dimen/control_height</item>
+        <item name="android:layout_marginTop">10dp</item>
+        <item name="android:background">@drawable/bg_select_box</item>
+        <item name="android:paddingStart">0dp</item>
+        <item name="android:paddingEnd">0dp</item>
+        <item name="android:popupBackground">@drawable/bg_select_popup</item>
+        <item name="android:dropDownVerticalOffset">6dp</item>
+        <item name="overlapAnchor">false</item>
+    </style>
+
+    <!-- 스위치 한 줄: 왼쪽 이름, 오른쪽 스위치 -->
+    <style name="Widget.SafeDriveBridge.Switch" parent="Widget.AppCompat.CompoundButton.Switch">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">@dimen/switch_row_height</item>
+        <item name="android:textColor">@color/switch_text</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:thumb">@drawable/switch_thumb</item>
+        <item name="track">@drawable/switch_track</item>
+        <item name="switchMinWidth">50dp</item>
+        <item name="switchPadding">12dp</item>
+        <item name="android:background">@null</item>
+    </style>
+
+    <!-- 설정 탭: 고른 탭에 둥근 바탕이 깔리는 방식 -->
+    <style name="Widget.SafeDriveBridge.Tabs" parent="Widget.MaterialComponents.TabLayout">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:background">@android:color/transparent</item>
+        <item name="tabIndicator">@drawable/tab_indicator</item>
+        <item name="tabIndicatorColor">@color/tab_selected_background</item>
+        <item name="tabIndicatorFullWidth">true</item>
+        <item name="tabIndicatorGravity">stretch</item>
+        <item name="tabGravity">fill</item>
+        <item name="tabMode">fixed</item>
+        <item name="tabPaddingStart">4dp</item>
+        <item name="tabPaddingEnd">4dp</item>
+        <item name="tabRippleColor">@android:color/transparent</item>
+        <item name="tabSelectedTextColor">@color/accent_blue</item>
+        <item name="tabTextColor">@color/text_secondary</item>
+        <item name="tabTextAppearance">@style/TextAppearance.SafeDriveBridge.Tab</item>
+    </style>
+    <style name="TextAppearance.SafeDriveBridge.Tab" parent="TextAppearance.MaterialComponents.Button">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+
+    <!-- 안내 창: 카드와 같은 바탕, 더 둥글게 -->
+    <style name="ThemeOverlay.SafeDriveBridge.Dialog" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
+        <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.SafeDriveBridge.Dialog</item>
+        <item name="colorSurface">@color/card_background</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorPrimary">@color/accent_blue</item>
+        <item name="elevationOverlayEnabled">false</item>
+    </style>
+    <style name="ShapeAppearance.SafeDriveBridge.Dialog" parent="ShapeAppearance.MaterialComponents.MediumComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/corner_dialog</item>
+    </style>
+</resources>

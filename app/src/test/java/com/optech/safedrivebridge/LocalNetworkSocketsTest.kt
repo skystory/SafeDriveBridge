@@ -1,5 +1,6 @@
 package com.optech.safedrivebridge
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,5 +49,15 @@ class LocalNetworkSocketsTest {
         assertFalse(LocalNetworkSockets.isHotspotInterfaceName("wlan1"))
         assertFalse(LocalNetworkSockets.isHotspotInterfaceName("rmnet_data1"))
         assertFalse(LocalNetworkSockets.isHotspotInterfaceName("apn0x"))
+    }
+
+    /** 192.168.49.x 는 Wi-Fi Direct 대역이라 Wi-Fi·핫스팟 대신 Direct 로 보여 준다 */
+    @Test
+    fun wifiDirectIp_isShownAsDirect() {
+        assertEquals("Direct", LocalNetworkSockets.networkTypeLabel("192.168.49.23", isHotspot = false))
+        assertEquals("Direct", LocalNetworkSockets.networkTypeLabel("192.168.49.1", isHotspot = true))
+        assertEquals("Wi-Fi", LocalNetworkSockets.networkTypeLabel("192.168.4.90", isHotspot = false))
+        assertEquals("Wi-Fi", LocalNetworkSockets.networkTypeLabel("192.168.0.49", isHotspot = false))
+        assertEquals("핫스팟", LocalNetworkSockets.networkTypeLabel("192.168.43.1", isHotspot = true))
     }
 }

@@ -1,0 +1,52 @@
+{
+  "name": "SafeDriveBridge",
+  "displayName": "SafeDriveBridge(안전운전 브릿지)",
+  "repository": "skystory/SafeDriveBridge",
+  "version": {
+    "files": [
+      {
+        "path": "app/build.gradle.kts",
+        "namePattern": "versionName\\s*=\\s*\"([^\"]+)\"",
+        "codePattern": "versionCode\\s*=\\s*(\\d+)"
+      }
+    ],
+    "previousPaths": [],
+    "format": "^\\d+\\.\\d+\\.\\d+$",
+    "example": "1.0.15",
+    "codeRule": "increment"
+  },
+  "build": {
+    "type": "gradle",
+    "signingKeys": [
+      "keystore/debug.keystore"
+    ],
+    "sourcePaths": [
+      "app",
+      "gradle",
+      "build.gradle.kts",
+      "settings.gradle.kts",
+      "gradle.properties"
+    ],
+    "testTasks": [
+      "testDebugUnitTest"
+    ],
+    "tasks": [
+      "assembleDebug"
+    ],
+    "output": "app/build/outputs/apk/debug/app-debug.apk"
+  },
+  "release": {
+    "tag": "v{version}",
+    "title": "SafeDrive Bridge v{version}",
+    "files": [
+      {
+        "name": "SafeDriveBridge-v{version}.apk",
+        "description": "휴대폰 설치 파일. 앱의 업데이트 안내로도 받을 수 있습니다"
+      }
+    ],
+    "footer": "Tmap App Key 가 필요합니다. 발급 방법은 [안내서](https://github.com/skystory/SafeDriveBridge/blob/main/docs/GUIDE.md)에 있습니다."
+  },
+  "git": {
+    "allowedFiles": []
+  }
+}

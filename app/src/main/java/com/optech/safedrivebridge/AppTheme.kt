@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.annotation.IdRes
 import androidx.appcompat.app.AppCompatDelegate
@@ -84,6 +85,11 @@ object AppTheme {
         }
         if (themedView is TextView && shownView is TextView) {
             shownView.setTextColor(themedView.textColors)
+        }
+        if (themedView is ImageView && shownView is ImageView) {
+            val themedImage = themedView.drawable
+            themedView.setImageDrawable(null)
+            shownView.setImageDrawable(themedImage)
         }
         if (themedView is ViewGroup && shownView is ViewGroup) {
             for (childIndex in 0 until minOf(themedView.childCount, shownView.childCount)) {

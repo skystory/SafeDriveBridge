@@ -13,6 +13,7 @@ import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -143,7 +144,7 @@ class AppUpdateManager(
             append("\n현재 v$currentVersionName → 새 버전 v${latestRelease.versionName}")
             if (changeNotesPreview.isNotEmpty()) append("\n\n변경 내용\n$changeNotesPreview")
         }
-        shownUpdateDialog = AlertDialog.Builder(activity)
+        shownUpdateDialog = MaterialAlertDialogBuilder(activity)
             .setMessage(dialogMessage)
             .setPositiveButton("다운로드") { _, _ -> startApkDownload(latestRelease) }
             .setNegativeButton("나중에", null)
@@ -194,7 +195,7 @@ class AppUpdateManager(
         activeDownloadId = downloadId
         BridgeLog.d("[업데이트] APK 다운로드 시작: ${latestRelease.apkDownloadUrl}")
 
-        val progressDialog = AlertDialog.Builder(activity)
+        val progressDialog = MaterialAlertDialogBuilder(activity)
             .setTitle("v${latestRelease.versionName} 다운로드 중")
             .setMessage("준비 중…")
             .setCancelable(false)
@@ -286,7 +287,7 @@ class AppUpdateManager(
         }
         // 안드로이드 8 이상: 이 앱에 "출처를 알 수 없는 앱 설치" 허용이 필요하다
         pendingInstallApkFile = apkFile
-        AlertDialog.Builder(activity)
+        MaterialAlertDialogBuilder(activity)
             .setTitle("설치 권한 필요")
             .setMessage("업데이트를 설치하려면 이 앱의 '출처를 알 수 없는 앱 설치'를 허용해야 합니다.\n허용한 뒤 돌아오면 설치를 이어갑니다.")
             .setPositiveButton("설정 열기") { _, _ ->
