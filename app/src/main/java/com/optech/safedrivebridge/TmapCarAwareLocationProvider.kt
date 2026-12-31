@@ -12,6 +12,7 @@ import com.skt.tmap.engine.navigation.location.GpsProvider
 import com.skt.tmap.engine.navigation.location.LocationProviderListener
 import com.skt.tmap.engine.navigation.location.OnErrorListener
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
@@ -98,7 +99,10 @@ class TmapCarAwareLocationProvider : SDKLocationProvider() {
             it.initializeProvider(phoneLocationRelay)
         }
         CarLocationHub.isTmapProviderInstalled = true
-        BridgeLog.d("[위치] Tmap 위치: 폰 GPS 를 쓰고, 폰 GPS 가 없으면 차량 GPS 로 보조")
+        // Tmap SDK 가 시작할 때 두 번, 끝낼 때 또 부르므로 앱을 켠 뒤 한 번만 남긴다
+        if (hasLoggedProviderReady.compareAndSet(false, true)) {
+            BridgeLog.d("[위치] Tmap 위치: 폰 GPS 를 쓰고, 폰 GPS 가 없으면 차량 GPS 로 보조")
+        }
     }
 
     override fun requestUpdate(intervalMs: Int) {
@@ -255,6 +259,8 @@ class TmapCarAwareLocationProvider : SDKLocationProvider() {
 
     companion object {
         const val PROVIDER_NAME = "safedrive_car_aware"
+        /** 준비됐다는 로그를 앱을 켠 뒤 남겼는지 */
+        private val hasLoggedProviderReady = AtomicBoolean(false)
         /** 차량 위치를 넣는 간격 (Tmap 기본 GPS 요청 간격과 같게) */
         private const val CAR_FEED_INTERVAL_MS = 1_000L
         /** 이보다 오차가 큰 차량 위치는 넣지 않는다 (m) */

@@ -202,8 +202,9 @@ class RoadLimitStabilizerTest {
 
     @Test
     fun rearCameraTypes_areMappedOnlyWhenEnabled() {
-        assertEquals(1, TmapDataExtractor.mapRearCameraType(75, true))
-        assertEquals(0, TmapDataExtractor.mapRearCameraType(76, true))
+        // 75·76 은 그대로 보낸다 (수신부가 직접 처리), 86~89(후면 구간단속)만 변환
+        assertEquals(75, TmapDataExtractor.mapRearCameraType(75, true))
+        assertEquals(76, TmapDataExtractor.mapRearCameraType(76, true))
         assertEquals(2, TmapDataExtractor.mapRearCameraType(86, true))
         assertEquals(3, TmapDataExtractor.mapRearCameraType(89, true))
         assertEquals(75, TmapDataExtractor.mapRearCameraType(75, false))

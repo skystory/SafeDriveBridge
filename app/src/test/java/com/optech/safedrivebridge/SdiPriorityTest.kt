@@ -67,4 +67,36 @@ class SdiPriorityTest {
         assertEquals(speedBump, first)
         assertEquals(SdiSlot.EMPTY, second)
     }
+
+    /** 설정 "이동식 카메라도 감속": 수신부가 감속하는 고정식(1)으로 바꿔 1차로 보낸다 */
+    @Test
+    fun mobileCameraDecel_convertsToFixedCamera() {
+        val mobileCamera = SdiSlot(type = 7, speedLimit = 90, dist = 500)
+        val (first, second) = SdiPriority.convertMobileCameras(mobileCamera, SdiSlot.EMPTY)
+        assertEquals(mobileCamera.copy(type = 1), first)
+        assertEquals(SdiSlot.EMPTY, second)
+        val (_, convertedSecond) = SdiPriority.convertMobileCameras(speedBump, mobileCamera)
+        assertEquals(1, convertedSecond.type)
+    }
+
+    @Test
+    fun mobileCameraDecel_keepsUnknownLimitOrDistance() {
+        val mobileWithoutLimit = SdiSlot(type = 7, speedLimit = 0, dist = 500)
+        val mobileWithoutDist = SdiSlot(type = 7, speedLimit = 90, dist = -1)
+        assertEquals(mobileWithoutLimit, SdiPriority.convertMobileCameras(mobileWithoutLimit, SdiSlot.EMPTY).first)
+        assertEquals(mobileWithoutDist, SdiPriority.convertMobileCameras(mobileWithoutDist, SdiSlot.EMPTY).first)
+    }
+
+    /** 구간단속 중에는 구간 속도 유지가 풀리지 않게 구간단속이 1차로 남아야 한다. 이동식 제한이 더 낮으면 이동식이 먼저 */
+    @Test
+    fun mobileCameraDecel_doesNotReleaseSectionControl() {
+        val sectionOngoing = SdiSlot(type = 4, speedLimit = 90, dist = 8183, blockType = 2, blockSpeed = 90, blockDist = 8183)
+        fun primaryWith(mobileLimit: Int): SdiSlot {
+            val mobileCamera = SdiSlot(type = 7, speedLimit = mobileLimit, dist = 977)
+            val (first, second) = SdiPriority.convertMobileCameras(mobileCamera, sectionOngoing)
+            return SdiPriority.prioritizeCameraOverSpeedBump(first, second).first
+        }
+        assertEquals(sectionOngoing, primaryWith(mobileLimit = 90))
+        assertEquals(1, primaryWith(mobileLimit = 80).type)
+    }
 }

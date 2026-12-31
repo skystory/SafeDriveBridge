@@ -10,7 +10,8 @@ Tmap의 안전운전 정보(과속카메라, 구간단속, 과속방지턱, 도�
 - 보내는 네트워크 선택: 자동 / Wi-Fi(Wi-Fi Direct 포함) / 핫스팟 (무선 안드로이드 오토와 핫스팟을 함께 쓸 때)
 - 화면 테마 선택: 어둡게 / 밝게 / 휴대폰 설정 따르기
 - PIP 창과 [홈 화면 위젯](docs/GUIDE.md#홈-화면-위젯)
-- 이동식 카메라 제외, 후면 단속 카메라 감속, Tmap 음성 음소거, 자동 시작
+- 이동식 카메라 제외 또는 감속, 후면 단속 카메라 감속, Tmap 음성 음소거, 자동 시작
+- 주행 중 OPTECH 연결이 끊기면 소리·진동 알림, [최근 주행 요약](docs/GUIDE.md#주행-요약)
 - 차량 연동(선택): 헤드유닛의 [SafeDriveCarSender](https://github.com/skystory/SafeDriveCarSender)에서 차량 GPS·차속을 받아 거리 보정과 Tmap 위치 보조
 - 앱 안에서 새 버전 확인과 설치
 
@@ -19,7 +20,7 @@ Tmap의 안전운전 정보(과속카메라, 구간단속, 과속방지턱, 도�
 | 대상 | 조건 |
 | --- | --- |
 | 휴대폰 | Android 8.0 이상 |
-| Tmap App Key | SK open API에서 무료로 발급 — [발급 방법](docs/GUIDE.md#tmap-app-key-발급-방법) |
+| Tmap App Key | SK open API에서 무료로 발급 — [발급 방법](docs/GUIDE.md#tmap-app-key-발급-방법). 앱에 기본 키를 넣어 두는 방법은 [기본 키 넣기](docs/GUIDE.md#기본-키-넣어-배포하기) |
 | OPTECH 기기 | 휴대폰 핫스팟 또는 같은 Wi-Fi에 연결 |
 
 ## 설치와 사용

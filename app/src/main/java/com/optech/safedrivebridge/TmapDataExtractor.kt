@@ -66,9 +66,16 @@ class TmapDataExtractor {
     /** TBT(stGuidePoint) 필드 조회를 이미 했는지 (못 찾은 필드를 매번 다시 찾지 않게) */
     private var guideFieldLookupDone = false
 
-    /** [상세] 안전정보 원본 JSON 은 바뀔 때만 기록하려고 마지막 기록 값을 둔다 */
-    private var lastVerboseFirstSdiJson: String? = null
-    private var lastVerboseSecondSdiJson: String? = null
+    /** [상세] 안전정보 원본 JSON 은 거리 말고 다른 값이 바뀔 때만 기록하려고 마지막 기록 내용을 둔다 */
+    private var lastVerboseFirstSdiKey: String? = null
+    private var lastVerboseSecondSdiKey: String? = null
+    /** [상세][Tmap] 한 줄 요약을 바뀔 때만 남기기 위한 것 */
+    private val tmapInputLogThrottle = VerboseLogThrottle()
+
+    /** 이번 송신에서 지나간 단속 카메라 수 (주행 요약용, 과속방지턱·구간단속 중간은 제외) */
+    @Volatile
+    var passedCameraCount: Int = 0
+        private set
 
     /** 터널·지하차도 표시 (짧은 깜빡임을 막으려고 몇 초 유지) */
     private val roadAreaTagTracker = RoadAreaTagTracker()
@@ -82,7 +89,8 @@ class TmapDataExtractor {
      * Tmap UI SDK 1.0.0.0163 의 EDC Bundle 키는 SDK 클래스(NavigationFragment$initNavigationController$4)에서
      * 직접 확인한 이름을 쓴다. (공개 문서의 secondSdiInfo / nSdiBlockSertion 표기와 실제 키가 다름)
      *
-     * @param decelForRearCam 후면 단속 카메라를 일반 카메라 타입으로 바꿔 보낼지
+     * @param decelForRearCam 후면 구간단속(86~89)을 구간단속 타입으로 바꿔 보낼지 (75·76 은 그대로 — 수신부가 직접 처리)
+     * @param decelForMobileCam 이동식 단속 카메라를 고정식으로 바꿔 보낼지 (ignoreMobileCam 이면 이미 빠져 영향 없음)
      * @param fallbackSpeedMps Bundle 에 speedInKmPerHour 가 없고 차량 차속도 없을 때 쓸 폰 GPS 속도(m/s)
      * @param carSpeedKph SafeDriveCarSender 에서 받은 최근 차량 차속 km/h (받기를 껐거나 끊겼으면 null)
      */
@@ -90,6 +98,7 @@ class TmapDataExtractor {
         bundle: Bundle,
         ignoreMobileCam: Boolean,
         decelForRearCam: Boolean,
+        decelForMobileCam: Boolean,
         fallbackSpeedMps: Double?,
         carSpeedKph: Double? = null
     ): OptechNaviState {
@@ -290,7 +299,12 @@ class TmapDataExtractor {
 
         // 4. 수신부는 1차만 감속에 쓰므로 감속 대상(단속카메라 > 방지턱)을 1차로 (SdiPriority 참고)
         val firstSdiSlot = SdiSlot(sdiType, sdiSpeedLimit, sdiDist, sdiBlockType, sdiBlockSpeed, sdiBlockDist)
-        val (primarySdi, secondarySdi) = SdiPriority.prioritizeCameraOverSpeedBump(firstSdiSlot, secondSdiSlot)
+        val (firstSdiForOptech, secondSdiForOptech) = if (decelForMobileCam) {
+            SdiPriority.convertMobileCameras(firstSdiSlot, secondSdiSlot)
+        } else {
+            firstSdiSlot to secondSdiSlot
+        }
+        val (primarySdi, secondarySdi) = SdiPriority.prioritizeCameraOverSpeedBump(firstSdiForOptech, secondSdiForOptech)
         if (BridgeLog.isVerbose) {
             logVerboseTmapInput(
                 tmapSpeedKph       = tmapSpeedKph,
@@ -307,13 +321,14 @@ class TmapDataExtractor {
                 primarySdi         = primarySdi,
                 secondarySdi       = secondarySdi,
                 tbtTurnType        = rgSnapshot.tbtTurnType,
-                tbtDist            = rgSnapshot.tbtDist
+                tbtDist            = rgSnapshot.tbtDist,
+                nowMs              = now
             )
         }
         logCameraChange(
             sentSdi             = primarySdi,
             tmapFirstSdi        = firstSdiSlot,
-            isFromSecondSlot    = primarySdi !== firstSdiSlot,
+            isFromSecondSlot    = primarySdi !== firstSdiForOptech,
             tmapOriginalSdiType = tmapOriginalSdiType,
             dropReason          = firstSdiDropReason,
             tmapSpeedKph        = tmapSpeedKph,
@@ -406,8 +421,10 @@ class TmapDataExtractor {
         loggedCameraType = -1
         loggedCameraSpeedLimit = -1
         lastSentCameraDist = -1
-        lastVerboseFirstSdiJson = null
-        lastVerboseSecondSdiJson = null
+        lastVerboseFirstSdiKey = null
+        lastVerboseSecondSdiKey = null
+        tmapInputLogThrottle.reset()
+        passedCameraCount = 0
     }
 
     /**
@@ -436,8 +453,9 @@ class TmapDataExtractor {
     }
 
     /**
-     * [상세] Tmap 이벤트마다(약 1초) 원본 값과 계산 결과를 한 줄로 남긴다. ("상세 로그"를 켰을 때만)
-     *  - 안전정보 원본 JSON 은 내용이 바뀔 때만 따로 남긴다.
+     * [상세] Tmap 이벤트(약 1초마다)의 원본 값과 계산 결과를 한 줄로 남긴다. ("상세 로그"를 켰을 때만)
+     *  - 카메라를 보내는 중이면 매번, 아니면 속도·거리 말고 다른 값이 바뀔 때와 일정 간격마다만 남긴다. (파일 크기 줄이기)
+     *  - 안전정보 원본 JSON 은 거리 말고 다른 값이 바뀔 때만 따로 남긴다.
      *  - 1차/2차 표기: 종류/제한속도/거리, (새) = 이번 이벤트에 Tmap 이 보냄, (Nms) = 이전 값 재사용
      */
     private fun logVerboseTmapInput(
@@ -455,16 +473,32 @@ class TmapDataExtractor {
         primarySdi: SdiSlot,
         secondarySdi: SdiSlot,
         tbtTurnType: Int,
-        tbtDist: Int
+        tbtDist: Int,
+        nowMs: Long
     ) {
-        if (lastSdiJsonStr != lastVerboseFirstSdiJson) {
-            lastVerboseFirstSdiJson = lastSdiJsonStr
+        val firstSdiKey = lastSdiJsonStr?.let { VerboseLogThrottle.jsonContentKey(it) }
+        if (firstSdiKey != lastVerboseFirstSdiKey) {
+            lastVerboseFirstSdiKey = firstSdiKey
             BridgeLog.v("[상세][Tmap] 1차 원본 JSON: ${lastSdiJsonStr?.take(CAMERA_RAW_LOG_MAX_LENGTH) ?: "없음"}")
         }
-        if (lastSdiPlusJsonStr != lastVerboseSecondSdiJson) {
-            lastVerboseSecondSdiJson = lastSdiPlusJsonStr
+        val secondSdiKey = lastSdiPlusJsonStr?.let { VerboseLogThrottle.jsonContentKey(it) }
+        if (secondSdiKey != lastVerboseSecondSdiKey) {
+            lastVerboseSecondSdiKey = secondSdiKey
             BridgeLog.v("[상세][Tmap] 2차 원본 JSON: ${lastSdiPlusJsonStr?.take(CAMERA_RAW_LOG_MAX_LENGTH) ?: "없음"}")
         }
+        val tmapInputKey = listOf(
+            speedSelection.source.label, gpsState, engineRoadLimit, bundleLimit, candidateLimit, confirmedRoadLimit,
+            firstSdiKey, secondSdiKey,
+            primarySdi.type, primarySdi.speedLimit, secondarySdi.type, secondarySdi.speedLimit,
+            primarySdi.blockType, primarySdi.blockSpeed, tbtTurnType
+        ).joinToString("|")
+        val repeatIntervalMs = when {
+            (tmapSpeedKph ?: 0) < VERBOSE_MOVING_SPEED_KPH -> VERBOSE_STOPPED_REPEAT_MS
+            primarySdi.type >= 0                           -> 0L
+            else                                           -> VERBOSE_NO_CAMERA_REPEAT_MS
+        }
+        if (!tmapInputLogThrottle.shouldLog(tmapInputKey, nowMs, repeatIntervalMs)) return
+
         val firstRawText = describeRawSdi(lastSdiJsonStr, isFreshFirstSdi, firstSdiAgeMs)
         val secondRawText = describeRawSdi(lastSdiPlusJsonStr, isFreshSecondSdi, secondSdiAgeMs)
         val sectionText = if (primarySdi.blockDist > 0) {
@@ -534,6 +568,7 @@ class TmapDataExtractor {
             }
             // 다른 카메라가 나타났으면 미뤄 둔 "끝"을 먼저 기록한다
             flushPendingCameraEnd()
+            countPassedCamera()
 
             val changeLabel = when {
                 loggedCameraType < 0 -> "시작"
@@ -591,6 +626,7 @@ class TmapDataExtractor {
         val cameraEnd = pendingCameraEnd ?: return
         pendingCameraEnd = null
         if (loggedCameraType < 0) return
+        countPassedCamera()
         BridgeLog.d(
             "[카메라] 끝: 종류 $loggedCameraType(${OptechNaviState.sdiTypeLabel(loggedCameraType)}) · " +
                 "마지막 거리 ${lastSentCameraDist}m · 사유: ${cameraEnd.endReason} | 내 속도 ${cameraEnd.mySpeedText}"
@@ -599,6 +635,13 @@ class TmapDataExtractor {
         loggedCameraSpeedLimit = -1
         lastSentCameraDist = -1
         isLoggedCameraFromSecondSlot = false
+    }
+
+    /** 기록 중이던 카메라가 가까이에서 사라지거나 다음 카메라로 바뀌었으면 지나간 것으로 센다 */
+    private fun countPassedCamera() {
+        if (loggedCameraType in PASS_COUNT_CAMERA_TYPES && lastSentCameraDist in 0..PASSED_CAMERA_DIST_M) {
+            passedCameraCount++
+        }
     }
 
     /** [카메라] 로그용 안전정보 한 칸 설명: "종류(이름)/제한속도/거리m" 또는 "없음" */
@@ -845,6 +888,14 @@ class TmapDataExtractor {
         /** [카메라] 로그를 남길 종류: 단속카메라(0,1,2,3,4,8)·이동식(7)·과속방지턱(22) */
         private val CAMERA_LOG_TYPES = setOf(0, 1, 2, 3, 4, 7, 8, 22)
 
+        /** 지나간 카메라로 셀 종류: 신호과속·고정식·구간단속 종료·이동식·박스형 (구간단속은 종료에서 한 번만) */
+        private val PASS_COUNT_CAMERA_TYPES = setOf(0, 1, 3, 7, 8)
+
+        /** [상세][Tmap]: 이 속도보다 느리면 정차로 보고 VERBOSE_STOPPED_REPEAT_MS 간격으로만 반복 기록 */
+        private const val VERBOSE_MOVING_SPEED_KPH = 10
+        private const val VERBOSE_STOPPED_REPEAT_MS = 60_000L
+        private const val VERBOSE_NO_CAMERA_REPEAT_MS = 10_000L
+
         /** [위치] 로그: GPS 가 다시 잡힌 상태가 이만큼 이어져야 "다시 잡힘"으로 기록 */
         private const val GPS_RECOVER_CONFIRM_MS = 3_000L
 
@@ -895,13 +946,12 @@ class TmapDataExtractor {
         private val SECTION_CAMERA_TYPES = setOf(2, 3, 4)
 
         /**
-         * 후면 단속 카메라 → OPTECH 수신부가 감속에 쓰는 타입(0,1,2,3,4,8)으로 변환.
-         * 75 후면 과속 → 1 고정식, 76 후면 신호과속 → 0 신호과속,
-         * 86/88 후면 (신호과속)구간단속 시점 → 2 구간 시작, 87/89 종점 → 3 구간 끝
+         * 후면 구간단속 카메라 → OPTECH 수신부가 감속에 쓰는 구간단속 타입으로 변환.
+         * 86/88 후면 (신호과속)구간단속 시점 → 2 구간 시작, 87/89 종점 → 3 구간 끝.
+         * 75 후면 과속·76 후면 신호과속은 바꾸지 않고 그대로 보낸다 — OPTECH 최신 수신부(2026-12-31~)가
+         * 75·76 을 직접 받아 감속하고 지나서 100m 까지 유지하므로, 바꾸면 그 처리가 안 쓰인다.
          */
         private val REAR_CAMERA_TYPE_MAP = mapOf(
-            75 to 1,
-            76 to 0,
             86 to 2,
             87 to 3,
             88 to 2,

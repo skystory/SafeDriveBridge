@@ -116,6 +116,13 @@
                         android:layout_marginTop="8dp"
                         android:textStyle="bold"
                         android:visibility="gone" />
+
+                    <!-- 내장 기본 키가 있을 때만: 개인 키를 비워 둬도 된다는 안내 -->
+                    <TextView
+                        android:id="@+id/tvBuiltInKeyNotice"
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginTop="10dp"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <TextView
@@ -202,7 +209,26 @@
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/swRearCamDecel"
                         style="@style/Widget.SafeDriveBridge.Switch"
-                        android:text="후면 단속 카메라도 감속 (75·76·86~89)" />
+                        android:text="후면 구간단속도 감속 (86~89)" />
+
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginBottom="8dp"
+                        android:text="후면 과속·신호 카메라(75·76)는 OPTECH 최신 버전이 직접 받아 감속합니다. 여기서는 후면 구간단속만 변환해 보냅니다." />
+
+                    <View
+                        style="@style/Divider.SafeDriveBridge"
+                        android:layout_marginVertical="0dp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swMobileCamDecel"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="이동식 단속 카메라도 감속 (7)" />
+
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginBottom="8dp"
+                        android:text="OPTECH 는 이동식 카메라에서 감속하지 않아 고정식으로 바꿔 보냅니다. 실제로 단속하지 않는 때에도 감속합니다. '이동식 카메라 제외'를 켜면 쓸 수 없습니다." />
                 </LinearLayout>
 
                 <TextView
@@ -299,6 +325,20 @@
                         android:layout_marginVertical="0dp" />
 
                     <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swAutoExitCarDisconnected"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="차량 연결이 끊기면 앱 자동 종료" />
+
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginBottom="8dp"
+                        android:text="시동을 꺼 차량 데이터가 끊기고 차가 멈춘 채 1분이 지나면 종료합니다. '차량 데이터 받기'를 켰을 때만 동작하고, 앱 화면을 보고 있으면 종료하지 않습니다." />
+
+                    <View
+                        style="@style/Divider.SafeDriveBridge"
+                        android:layout_marginVertical="0dp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/swAutoRestartTmap"
                         style="@style/Widget.SafeDriveBridge.Switch"
                         android:text="Tmap 데이터가 끊기면 자동 재시작" />
@@ -307,16 +347,45 @@
                         style="@style/Text.SafeDriveBridge.Caption"
                         android:layout_marginBottom="8dp"
                         android:text="폰 GPS 는 잡히는데 Tmap 안전정보가 30초 넘게 오지 않으면 Tmap 안전운행을 다시 시작합니다. (1분에 한 번까지)" />
+
+                    <View
+                        style="@style/Divider.SafeDriveBridge"
+                        android:layout_marginVertical="0dp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/swAlertOptechLoss"
+                        style="@style/Widget.SafeDriveBridge.Switch"
+                        android:text="주행 중 OPTECH 연결이 끊기면 알림" />
+
+                    <TextView
+                        style="@style/Text.SafeDriveBridge.Caption"
+                        android:layout_marginBottom="8dp"
+                        android:text="달리는 중에 6초 넘게 끊기면 소리와 진동으로 알립니다. 소리와 진동은 휴대폰의 앱 알림 설정에서 바꿀 수 있습니다." />
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- 로그: 스위치는 바로 적용 (저장 버튼 없음) -->
+            <!-- 로그: 최근 주행 요약, 로그 기록 (스위치는 바로 적용, 저장 버튼 없음) -->
             <LinearLayout
                 android:id="@+id/sectionLog"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
+
+                <TextView
+                    style="@style/Text.SafeDriveBridge.GroupLabel"
+                    android:text="최근 주행 요약 (10번까지)" />
+
+                <LinearLayout
+                    style="@style/Card.SafeDriveBridge.Settings">
+
+                    <TextView
+                        android:id="@+id/tvDriveSummaries"
+                        style="@style/Text.SafeDriveBridge.Body"
+                        android:lineSpacingExtra="3dp"
+                        android:textSize="13sp"
+                        android:textIsSelectable="true" />
+                </LinearLayout>
 
                 <TextView
                     style="@style/Text.SafeDriveBridge.GroupLabel"
@@ -349,7 +418,7 @@
                     <TextView
                         style="@style/Text.SafeDriveBridge.Caption"
                         android:layout_marginBottom="8dp"
-                        android:text="1초마다 Tmap 원본 값과 OPTECH 로 보낸 값을 남깁니다. 문제를 확인할 때만 켜 주세요. (1시간에 약 2MB)" />
+                        android:text="Tmap 원본 값과 OPTECH 로 보낸 값을 바뀔 때마다 남깁니다. 문제를 확인할 때만 켜 주세요. (주행 1시간에 약 0.5MB)" />
 
                     <View
                         style="@style/Divider.SafeDriveBridge"

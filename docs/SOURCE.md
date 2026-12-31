@@ -8,8 +8,11 @@ app/src/main/java/com/optech/safedrivebridge/
 ├─ TmapDataExtractor.kt       EDC Bundle + 엔진 RG 데이터 → OptechNaviState
 ├─ OptechNaviPayload.kt       OptechNaviState → Carrot JSON
 ├─ CarrotPayloadSelector.kt   송신 시점 결정 (새 데이터 1회 / 오래되면 해제)
+├─ SdiPriority.kt             1차·2차 안전정보 순서, 이동식 카메라를 고정식으로 바꾸기
 ├─ RoadLimitStabilizer.kt     제한속도 분기점 오매칭 방지
 ├─ TmapPoiSearchClient.kt     App Key 연동 테스트 (TMAP 장소검색 API 1건 호출)
+├─ DefaultTmapKey.kt          숨긴 기본 Tmap 키(XOR+Base64)를 되돌려 옴
+├─ BuiltInKeyUsageGuard.kt    기본 키 하루 사용량(인증·장소검색) 집계·경고·한도 판단
 ├─ LocalNetworkSockets.kt     Wi-Fi / 핫스팟별 송신 소켓
 ├─ GpsSpeedTracker.kt         예비 속도(GPS)
 ├─ CarDataReceiver.kt         차량 GPS·차속 받기 (SafeDriveCarSender, UDP 7726)
@@ -19,6 +22,10 @@ app/src/main/java/com/optech/safedrivebridge/
 ├─ CarLocationHub.kt          받은 차량 GPS 를 Tmap 위치 제공자에 전달
 ├─ TmapCarAwareLocationProvider.kt  Tmap 위치 제공자 (폰 GPS, 없으면 차량 GPS)
 ├─ TmapLocationSourceSelector.kt    폰 GPS / 차량 GPS 선택 판단
+├─ OptechLinkMonitor.kt       OPTECH 끊김 감시 (이동 중 알림 판단, 끊김 통계)
+├─ OptechLossNotifier.kt      주행 중 연결 끊김 알림 (소리·진동)
+├─ CarDisconnectExitTimer.kt  차량 연결이 끊긴 뒤 자동 종료할 때 판단
+├─ DriveSummaryRecorder.kt    주행 요약 모으기·글 만들기
 ├─ BridgeStateStore.kt        화면 공유 상태(StateFlow)
 ├─ BridgeSummary.kt           PIP 창·위젯이 함께 쓰는 요약 문구
 ├─ BridgeApplication.kt       앱 시작 때 저장된 테마 적용
@@ -28,10 +35,24 @@ app/src/main/java/com/optech/safedrivebridge/
 ├─ BridgeWidgetUpdater.kt     홈 화면 위젯: 그리기, 갱신 간격, 앱이 죽었을 때 되돌리기
 ├─ BridgePrefs.kt             설정 저장
 ├─ BridgeLog.kt               로그 (logcat + 파일)
+├─ VerboseLogThrottle.kt      같은 내용의 상세 로그 줄이기
 ├─ AppUpdateChecker.kt        GitHub 최신 릴리스 확인, 버전 비교
 ├─ AppUpdateManager.kt        새 버전 안내 → APK 다운로드 → 설치 화면
 └─ SystemBarInsets.kt         상태바/내비게이션바 여백
 ```
+
+## 기본 키 숨김
+
+기본 Tmap 키를 APK 평문에 두지 않으려고 XOR 로 섞어 Base64 로 넣습니다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `app/build.gradle.kts` | `local.properties` 의 `tmap.default.key` 를 읽어, XOR 로 섞고 Base64 로 만들어 `BuildConfig.TMAP_DEFAULT_KEY_ENC` 에 넣음 |
+| `DefaultTmapKey.kt` | 위 값을 되돌려(Base64→XOR) 기본 키를 한 번만 만든다 |
+
+- 키는 `local.properties` 에서 **빌드할 때만** 읽습니다. 소스·git 에는 없습니다.
+- 키가 없으면 빈 값이 들어가 빈 키가 됩니다. (앱은 개인 키 입력을 받음)
+- NDK·CMake 는 필요 없습니다. `app/src/main/cpp` 폴더는 더는 쓰지 않으니 지워도 됩니다.
 
 ## 화면 디자인
 

@@ -101,6 +101,13 @@ class CarDataReceiver(
         return carPacket.vehicleSpeedKmh
     }
 
+    /** 마지막 차량 패킷을 받은 지 몇 ms (받기를 껐거나 이번 송신에서 받은 적 없으면 null) */
+    fun silentMs(): Long? {
+        val receivedElapsedMs = latestReceivedElapsedMs
+        if (receivedElapsedMs == 0L) return null
+        return SystemClock.elapsedRealtime() - receivedElapsedMs
+    }
+
     /** 서비스 종료: 받기 소켓을 닫아 receive 를 풀어 준다 */
     fun close() {
         closeSocketQuietly()

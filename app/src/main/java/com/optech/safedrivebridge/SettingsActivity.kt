@@ -28,6 +28,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySettingsBinding
     private lateinit var prefs: BridgePrefs
+    private val builtInKeyUsageGuard by lazy { BuiltInKeyUsageGuard(prefs) }
     private lateinit var appUpdateManager: AppUpdateManager
 
     /** 저장 위치(다운로드 폴더 등)를 사용자가 고르는 시스템 파일 저장 화면 */
@@ -41,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        binding.tvDriveSummaries.text = prefs.recentDriveSummaries.ifEmpty { "아직 저장된 주행이 없습니다." }
         // 설치 권한을 허용하러 설정에 다녀왔으면 업데이트 설치를 이어간다
         if (::appUpdateManager.isInitialized) appUpdateManager.resumePendingInstall()
     }
@@ -56,15 +58,24 @@ class SettingsActivity : AppCompatActivity() {
         BridgeLog.init(this)
 
         binding.etSettingsApiKey.setText(prefs.tmapApiKey)
+        setupBuiltInKeyNotice()
         binding.etSettingsTargetIp.setText(prefs.targetIp)
         setupSelectBox(binding.spNetworkMode, NETWORK_MODE_OPTIONS, prefs.networkMode)
         binding.swIgnoreMobileCam.isChecked = prefs.ignoreMobileCam
         binding.swRearCamDecel.isChecked = prefs.decelForRearCam
+        binding.swMobileCamDecel.isChecked = prefs.decelForMobileCam
+        // 이동식을 아예 빼면 감속할 대상이 없으므로 고를 수 없게 한다
+        binding.swMobileCamDecel.isEnabled = !prefs.ignoreMobileCam
+        binding.swIgnoreMobileCam.setOnCheckedChangeListener { _, isMobileCamIgnored ->
+            binding.swMobileCamDecel.isEnabled = !isMobileCamIgnored
+        }
         binding.swMuteTmap.isChecked = prefs.muteTmapVoice
         setupSelectBox(binding.spLeaveAction, PIP_ON_LEAVE_OPTIONS, prefs.autoPipOnLeave)
         setupSelectBox(binding.spThemeMode, THEME_MODE_OPTIONS, prefs.themeMode)
         binding.swAutoStart.isChecked = prefs.autoStartOnLaunch
         binding.swAutoExitDisconnected.isChecked = prefs.autoExitWhenDisconnected
+        binding.swAutoExitCarDisconnected.isChecked = prefs.autoExitWhenCarDisconnected
+        binding.swAlertOptechLoss.isChecked = prefs.alertOptechLossWhileDriving
         binding.swAutoRestartTmap.isChecked = prefs.autoRestartTmapWhenStalled
         binding.swReceiveCarData.isChecked = prefs.receiveCarData
         // 값을 채운 뒤에 연결해야 화면을 열 때 안내가 뜨지 않는다
@@ -83,9 +94,10 @@ class SettingsActivity : AppCompatActivity() {
             val newKey = binding.etSettingsApiKey.text.toString().trim()
             val newTargetIp = binding.etSettingsTargetIp.text.toString().trim()
             val keyProblemText = when {
-                newKey.isEmpty()            -> "Tmap API App Key를 입력하세요."
-                !isUsableAppKeyText(newKey) -> "App Key에 쓸 수 없는 글자(한글·공백 등)가 있습니다. 다시 붙여 넣어 주세요."
-                else                        -> null
+                // 내장 기본 키가 있으면 개인 키는 비워 둬도 된다 (기본 키로 동작)
+                newKey.isEmpty() && !prefs.hasBuiltInTmapKey        -> "Tmap API App Key를 입력하세요."
+                newKey.isNotEmpty() && !isUsableAppKeyText(newKey)  -> "App Key에 쓸 수 없는 글자(한글·공백 등)가 있습니다. 다시 붙여 넣어 주세요."
+                else                                                -> null
             }
             if (keyProblemText != null) {
                 showInputProblem(keyProblemText, binding.etSettingsApiKey)
@@ -101,10 +113,13 @@ class SettingsActivity : AppCompatActivity() {
             prefs.networkMode = selectedValueOf(binding.spNetworkMode, NETWORK_MODE_OPTIONS)
             prefs.ignoreMobileCam = binding.swIgnoreMobileCam.isChecked
             prefs.decelForRearCam = binding.swRearCamDecel.isChecked
+            prefs.decelForMobileCam = binding.swMobileCamDecel.isChecked
             prefs.muteTmapVoice = binding.swMuteTmap.isChecked
             prefs.autoPipOnLeave = selectedValueOf(binding.spLeaveAction, PIP_ON_LEAVE_OPTIONS)
             prefs.autoStartOnLaunch = binding.swAutoStart.isChecked
             prefs.autoExitWhenDisconnected = binding.swAutoExitDisconnected.isChecked
+            prefs.autoExitWhenCarDisconnected = binding.swAutoExitCarDisconnected.isChecked
+            prefs.alertOptechLossWhileDriving = binding.swAlertOptechLoss.isChecked
             prefs.autoRestartTmapWhenStalled = binding.swAutoRestartTmap.isChecked
             prefs.receiveCarData = binding.swReceiveCarData.isChecked
             saveThemeMode()
@@ -149,13 +164,20 @@ class SettingsActivity : AppCompatActivity() {
     /** 키 입력란 오른쪽 "연동 테스트" → 키 아래에 결과 표시 */
     private fun setupApiKeyTest() {
         binding.btnTestApiKey.setOnClickListener {
-            val appKeyToTest = binding.etSettingsApiKey.text.toString().trim()
+            val typedKey = binding.etSettingsApiKey.text.toString().trim()
+            // 입력칸이 비어 있고 기본 키가 있으면, 실제로 쓰는 기본 키를 테스트한다 (이때만 POI 한도 집계)
+            val isTestingBuiltInKey = typedKey.isEmpty() && prefs.hasBuiltInTmapKey
+            val appKeyToTest = if (isTestingBuiltInKey) prefs.builtInTmapApiKey else typedKey
             if (appKeyToTest.isEmpty()) {
                 showApiKeyStatus("키를 입력해 주세요.", R.color.accent_amber)
                 return@setOnClickListener
             }
-            if (!isUsableAppKeyText(appKeyToTest)) {
+            if (!isTestingBuiltInKey && !isUsableAppKeyText(appKeyToTest)) {
                 showApiKeyStatus("✗ 키에 쓸 수 없는 글자(한글·공백 등)가 있습니다. 다시 붙여 넣어 주세요.", R.color.accent_red)
+                return@setOnClickListener
+            }
+            // 기본 키로 테스트하면 장소검색 하루 한도를 검사한다
+            if (isTestingBuiltInKey && !allowBuiltInPoiTest()) {
                 return@setOnClickListener
             }
             binding.btnTestApiKey.isEnabled = false
@@ -180,6 +202,7 @@ class SettingsActivity : AppCompatActivity() {
                     is AppKeyCheckResult.Unreachable ->
                         showApiKeyStatus("확인 실패: 인터넷 연결을 확인해 주세요. (${keyCheckResult.reason})", R.color.accent_amber)
                 }
+                setupBuiltInKeyNotice()
             }
         }
 
@@ -233,6 +256,52 @@ class SettingsActivity : AppCompatActivity() {
     /** App Key 는 영문·숫자·기호(인쇄 가능한 ASCII)만 (한글·보이지 않는 공백이 섞이면 SDK·연동 테스트가 실패하거나 앱이 죽는다) */
     private fun isUsableAppKeyText(appKeyText: String): Boolean =
         appKeyText.all { keyChar -> keyChar in '!'..'~' }
+
+    /**
+     * 기본 키로 장소검색(연동 테스트)을 한 번 써도 되는지 판단한다.
+     * @return 진행하면 true, 한도 초과로 막히면 false
+     */
+    private fun allowBuiltInPoiTest(): Boolean {
+        val poiApi = BuiltInKeyUsageGuard.Api.POI_SEARCH
+        return when (builtInKeyUsageGuard.recordUseIfAllowed(poiApi)) {
+            BuiltInKeyUsageGuard.Decision.ALLOWED -> true
+            BuiltInKeyUsageGuard.Decision.WARN_NEAR_LIMIT -> {
+                Toast.makeText(
+                    this,
+                    "기본 키 ${poiApi.label} 사용이 오늘 한도(${poiApi.dailyLimit}건)의 85% 를 넘었습니다.",
+                    Toast.LENGTH_LONG
+                ).show()
+                true
+            }
+            BuiltInKeyUsageGuard.Decision.BLOCKED_LIMIT_REACHED -> {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("기본 키 하루 한도 초과")
+                    .setMessage(
+                        "기본 키의 오늘 ${poiApi.label} 한도(${poiApi.dailyLimit}건)를 다 썼습니다.\n\n" +
+                            "개인 키를 입력하면 이 한도 없이 테스트할 수 있습니다. (한도는 내일 다시 초기화됩니다)"
+                    )
+                    .setPositiveButton("확인", null)
+                    .show()
+                showApiKeyStatus("✗ 기본 키 ${poiApi.label} 하루 한도를 다 썼습니다. 개인 키를 입력하세요.", R.color.accent_red)
+                false
+            }
+        }
+    }
+
+    /** 내장 기본 키가 있으면, 개인 키는 비워 둬도 된다고 안내한다 */
+    private fun setupBuiltInKeyNotice() {
+        if (!prefs.hasBuiltInTmapKey) {
+            binding.tvBuiltInKeyNotice.visibility = View.GONE
+            return
+        }
+        binding.tvBuiltInKeyNotice.visibility = View.VISIBLE
+        val authApi = BuiltInKeyUsageGuard.Api.AUTH
+        val poiApi = BuiltInKeyUsageGuard.Api.POI_SEARCH
+        binding.tvBuiltInKeyNotice.text =
+            "비워 두면 앱에 들어 있는 기본 키로 동작합니다. 한도를 다 쓰면 개인 키를 입력해야 합니다.\n" +
+                "오늘 기본 키 사용 — ${authApi.label} ${builtInKeyUsageGuard.usedToday(authApi)}/${authApi.dailyLimit}건, " +
+                "${poiApi.label} ${builtInKeyUsageGuard.usedToday(poiApi)}/${poiApi.dailyLimit}건"
+    }
 
     private fun updateTmapKeyIssueLinkVisibility() {
         val isApiKeyEmpty = binding.etSettingsApiKey.text.isNullOrBlank()

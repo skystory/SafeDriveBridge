@@ -2,12 +2,32 @@ package com.optech.safedrivebridge
 
 import android.content.Context
 
-class BridgePrefs(context: Context) {
+class BridgePrefs(context: Context) : BuiltInKeyUsageGuard.UsageStore {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /** 사용자가 직접 입력한 개인 키. 비어 있으면 내장 기본 키([DefaultTmapKey])를 쓴다. */
     var tmapApiKey: String
         get() = prefs.getString(KEY_TMAP_API_KEY, "")?.trim().orEmpty()
         set(value) = prefs.edit().putString(KEY_TMAP_API_KEY, value.trim()).apply()
+
+    /** 앱에 숨겨 둔 내장 기본 키 (없으면 빈 문자열) */
+    val builtInTmapApiKey: String
+        get() = DefaultTmapKey.value
+
+    /** 내장 기본 키가 있는지 (개인 키를 비워 둬도 동작하는지) */
+    val hasBuiltInTmapKey: Boolean
+        get() = builtInTmapApiKey.isNotEmpty()
+
+    /** Tmap 초기화에 실제로 쓸 키: 개인 키가 있으면 개인 키, 없으면 내장 기본 키 */
+    val effectiveTmapApiKey: String
+        get() = tmapApiKey.ifEmpty { builtInTmapApiKey }
+
+    // ── 내장 기본 키 하루 사용량 저장 (BuiltInKeyUsageGuard 가 storageKey 를 넘김) ──
+    override fun readUsageEpochDay(storageKey: String): Long = prefs.getLong("${storageKey}_day", -1L)
+    override fun readUsageCount(storageKey: String): Int = prefs.getInt("${storageKey}_count", 0)
+    override fun writeUsage(storageKey: String, epochDay: Long, count: Int) {
+        prefs.edit().putLong("${storageKey}_day", epochDay).putInt("${storageKey}_count", count).apply()
+    }
 
     /** Empty string means auto-discover via UDP 7705 beacon + broadcast. */
     var targetIp: String
@@ -31,6 +51,14 @@ class BridgePrefs(context: Context) {
     var decelForRearCam: Boolean
         get() = prefs.getBoolean(KEY_REAR_CAM_DECEL, true)
         set(value) = prefs.edit().putBoolean(KEY_REAR_CAM_DECEL, value).apply()
+
+    /**
+     * 이동식 단속 카메라(7)를 고정식(1)으로 바꿔 보내 OPTECH 가 감속하게 할지 여부. 기본은 끔.
+     * (단속이 실제로 없는 때에도 감속하므로 사용자가 고르게 한다. ignoreMobileCam 이 켜져 있으면 적용되지 않음)
+     */
+    var decelForMobileCam: Boolean
+        get() = prefs.getBoolean(KEY_MOBILE_CAM_DECEL, false)
+        set(value) = prefs.edit().putBoolean(KEY_MOBILE_CAM_DECEL, value).apply()
 
     var muteTmapVoice: Boolean
         get() = prefs.getBoolean(KEY_MUTE_TMAP_VOICE, true)
@@ -64,6 +92,27 @@ class BridgePrefs(context: Context) {
     var autoExitWhenDisconnected: Boolean
         get() = prefs.getBoolean(KEY_AUTO_EXIT_DISCONNECTED, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_EXIT_DISCONNECTED, value).apply()
+
+    /** 차량 데이터가 끊기고(시동 꺼짐) 차가 멈춘 채 1분이 지나면 앱 자동 종료 (CarDisconnectExitTimer) */
+    var autoExitWhenCarDisconnected: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_EXIT_CAR_DISCONNECTED, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_EXIT_CAR_DISCONNECTED, value).apply()
+
+    /** 이동 중 OPTECH 수신 확인이 끊기면 소리·진동 알림 */
+    var alertOptechLossWhileDriving: Boolean
+        get() = prefs.getBoolean(KEY_ALERT_OPTECH_LOSS, true)
+        set(value) = prefs.edit().putBoolean(KEY_ALERT_OPTECH_LOSS, value).apply()
+
+    /** 최근 주행 요약 (새 것이 위, 주행 사이는 빈 줄). 없으면 빈 글 */
+    val recentDriveSummaries: String
+        get() = prefs.getString(KEY_RECENT_DRIVE_SUMMARIES, "").orEmpty()
+
+    /** 주행 요약 추가. 바로 뒤에 프로세스가 끝날 수 있어 commit 으로 저장한다 */
+    fun addDriveSummary(driveSummaryText: String) {
+        prefs.edit()
+            .putString(KEY_RECENT_DRIVE_SUMMARIES, prependDriveSummary(recentDriveSummaries, driveSummaryText))
+            .commit()
+    }
 
     /**
      * 마지막으로 앱 종료를 요청한 시각.
@@ -162,6 +211,10 @@ class BridgePrefs(context: Context) {
         private const val KEY_IGNORE_MOBILE_CAM = "ignore_mobile_cam"
         private const val KEY_MUTE_TMAP_VOICE = "mute_tmap_voice"
         private const val KEY_REAR_CAM_DECEL = "rear_cam_decel"
+        private const val KEY_MOBILE_CAM_DECEL = "mobile_cam_decel"
+        private const val KEY_AUTO_EXIT_CAR_DISCONNECTED = "auto_exit_when_car_disconnected"
+        private const val KEY_ALERT_OPTECH_LOSS = "alert_optech_loss_while_driving"
+        private const val KEY_RECENT_DRIVE_SUMMARIES = "recent_drive_summaries"
         private const val KEY_AUTO_PIP = "auto_pip_on_leave"
         private const val KEY_AUTO_START = "auto_start_on_launch"
         private const val KEY_THEME_MODE = "theme_mode"
@@ -178,5 +231,16 @@ class BridgePrefs(context: Context) {
 
         /** 종료 후 이 시간 안에 다시 열리면 시스템이 띄운 것으로 보고 바로 닫는다 */
         const val RELAUNCH_BLOCK_AFTER_EXIT_MS = 2_000L
+
+        /** 보관할 주행 요약 수 */
+        const val MAX_DRIVE_SUMMARY_COUNT = 10
+        private const val DRIVE_SUMMARY_SEPARATOR = "\n\n"
+
+        /** 새 요약을 맨 위에 넣고 오래된 것은 버린다 */
+        fun prependDriveSummary(savedSummaries: String, newSummary: String): String =
+            (listOf(newSummary) + savedSummaries.split(DRIVE_SUMMARY_SEPARATOR))
+                .filter { driveSummary -> driveSummary.isNotBlank() }
+                .take(MAX_DRIVE_SUMMARY_COUNT)
+                .joinToString(DRIVE_SUMMARY_SEPARATOR)
     }
 }

@@ -25,6 +25,9 @@ data class SdiSlot(
  */
 object SdiPriority {
     const val SDI_TYPE_SPEED_BUMP = 22
+    private const val SDI_TYPE_FIXED_CAMERA = 1
+    private const val SDI_TYPE_SECTION_ONGOING = 4
+    private const val SDI_TYPE_MOBILE_CAMERA = 7
 
     /** 수신부가 감속에 쓰는 단속카메라 종류 (7 이동식은 수신부가 지워 버려서 뺀다) */
     private val ENFORCEMENT_CAMERA_TYPES = setOf(0, 1, 2, 3, 4, 8)
@@ -39,6 +42,27 @@ object SdiPriority {
     /** 수신부가 1차로 받았을 때 실제로 감속하는 안전정보인지 */
     fun isDecelerationTarget(slot: SdiSlot): Boolean =
         isEnforcementCamera(slot) || isKnownDistanceSpeedBump(slot)
+
+    /**
+     * 설정 "이동식 카메라도 감속": 수신부는 이동식(7)으로는 감속하지 않으므로 고정식(1)으로 바꾼다.
+     *  - 제한속도와 거리를 아는 것만 바꾼다.
+     *  - 구간단속 중(4)이고 구간 제한속도가 이동식과 같거나 낮으면 1차 이동식은 그대로 둔다.
+     *    바꾸면 이동식이 1차가 되어, 지나갈 때까지 구간단속 속도 유지가 풀린다. (수신부는 1차만 봄)
+     * @return (1차, 2차)
+     */
+    fun convertMobileCameras(first: SdiSlot, second: SdiSlot): Pair<SdiSlot, SdiSlot> {
+        val isSectionAlreadyLimiting = second.type == SDI_TYPE_SECTION_ONGOING &&
+            isEnforcementCamera(second) && second.speedLimit <= first.speedLimit
+        val convertedFirst = if (isSectionAlreadyLimiting) first else asFixedCameraIfMobile(first)
+        return convertedFirst to asFixedCameraIfMobile(second)
+    }
+
+    private fun asFixedCameraIfMobile(slot: SdiSlot): SdiSlot =
+        if (slot.type == SDI_TYPE_MOBILE_CAMERA && slot.speedLimit > 0 && slot.dist > 0) {
+            slot.copy(type = SDI_TYPE_FIXED_CAMERA)
+        } else {
+            slot
+        }
 
     /** @return (1차, 2차) */
     fun prioritizeCameraOverSpeedBump(first: SdiSlot, second: SdiSlot): Pair<SdiSlot, SdiSlot> {

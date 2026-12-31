@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: BridgePrefs
+    private val builtInKeyUsageGuard by lazy { BuiltInKeyUsageGuard(prefs) }
 
     private var navigationFragment: NavigationFragment? = null
     private var initializedApiKey: String? = null
@@ -131,7 +132,8 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == Activity.RESULT_OK) {
             applyVoiceMuteSetting()
             updatePipParams()
-            if (prefs.tmapApiKey.isNotEmpty() && prefs.tmapApiKey != initializedApiKey) {
+            val effectiveApiKey = prefs.effectiveTmapApiKey
+            if (effectiveApiKey.isNotEmpty() && effectiveApiKey != initializedApiKey) {
                 initializedApiKey = null
                 checkPermissionsAndStart()
             }
@@ -197,7 +199,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) checkBatteryUnrestrictedOnLaunch()
 
         val isWidgetStart = savedInstanceState == null && isStartRequestedByWidget(intent)
-        if (prefs.tmapApiKey.isEmpty()) {
+        if (prefs.effectiveTmapApiKey.isEmpty()) {
             // 처음 실행(키 없음)이면 바로 설정 화면으로 안내. 화면 회전 등 재생성 때는 다시 열지 않음
             if (savedInstanceState == null) openSettingsForApiKey()
         } else if (prefs.autoStartOnLaunch || isWidgetStart) {
@@ -211,7 +213,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         if (isExitingApp || !isStartRequestedByWidget(intent)) return
         if (BridgeStateStore.uiState.value.isServiceRunning) return
-        if (prefs.tmapApiKey.isNotEmpty()) requestReturnHomeAfterStart()
+        if (prefs.effectiveTmapApiKey.isNotEmpty()) requestReturnHomeAfterStart()
         startByUserRequest()
     }
 
@@ -222,7 +224,7 @@ class MainActivity : AppCompatActivity() {
     private fun startWithoutScreen(): Boolean {
         if (isExitingApp || isFinishing || isDestroyed) return false
         if (BridgeStateStore.uiState.value.isServiceRunning) return true
-        val appKey = prefs.tmapApiKey
+        val appKey = prefs.effectiveTmapApiKey
         val isTmapReady = appKey.isNotEmpty() && initializedApiKey == appKey && navigationFragment != null
         if (!isTmapReady || !isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)) return false
         return try {
@@ -270,7 +272,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 시작 버튼(화면·위젯): 키가 없으면 설정 화면으로, 있으면 권한 확인 후 시작 */
     private fun startByUserRequest() {
-        if (prefs.tmapApiKey.isEmpty()) {
+        if (prefs.effectiveTmapApiKey.isEmpty()) {
             openSettingsForApiKey()
             return
         }
@@ -346,7 +348,7 @@ class MainActivity : AppCompatActivity() {
             stopBridgeFlow()
             return
         }
-        if (prefs.tmapApiKey.isEmpty()) {
+        if (prefs.effectiveTmapApiKey.isEmpty()) {
             Toast.makeText(this, "앱을 열어 설정에서 Tmap App Key를 먼저 입력해 주세요.", Toast.LENGTH_LONG).show()
             return
         }
@@ -515,6 +517,47 @@ class MainActivity : AppCompatActivity() {
         settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
     }
 
+    /** 개인 키 없이 내장 기본 키로 동작 중인지 */
+    private fun isUsingBuiltInKey(): Boolean = prefs.tmapApiKey.isEmpty() && prefs.hasBuiltInTmapKey
+
+    /**
+     * 기본 키로 API 를 한 번 써도 되는지 판단한다.
+     *  - 85% 를 처음 넘기면 경고 토스트, 한도를 다 쓰면 개인 키 입력 안내 창.
+     * @return 진행해도 되면 true, 막혔으면 false
+     */
+    private fun allowBuiltInKeyUse(api: BuiltInKeyUsageGuard.Api): Boolean =
+        when (builtInKeyUsageGuard.recordUseIfAllowed(api)) {
+            BuiltInKeyUsageGuard.Decision.ALLOWED -> true
+            BuiltInKeyUsageGuard.Decision.WARN_NEAR_LIMIT -> {
+                Toast.makeText(
+                    this,
+                    "기본 키 ${api.label} 사용이 오늘 한도(${api.dailyLimit}건)의 85% 를 넘었습니다. " +
+                        "곧 개인 키가 필요할 수 있어요. 설정에서 개인 키를 입력할 수 있습니다.",
+                    Toast.LENGTH_LONG
+                ).show()
+                true
+            }
+            BuiltInKeyUsageGuard.Decision.BLOCKED_LIMIT_REACHED -> {
+                BridgeStateStore.setTmapStatus("기본 키 한도 초과 — 개인 키 필요", ready = false)
+                showBuiltInKeyLimitDialog(api)
+                false
+            }
+        }
+
+    /** 기본 키 하루 한도를 다 썼을 때: 개인 키 입력을 안내하고 설정으로 보낸다 */
+    private fun showBuiltInKeyLimitDialog(api: BuiltInKeyUsageGuard.Api) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("기본 키 하루 한도 초과")
+            .setMessage(
+                "앱에 들어 있는 기본 키의 오늘 ${api.label} 한도(${api.dailyLimit}건)를 다 썼습니다.\n\n" +
+                    "계속 쓰려면 설정에서 직접 발급한 개인 키를 입력해 주세요. " +
+                    "개인 키를 넣으면 이 한도 없이 사용할 수 있습니다. (한도는 내일 다시 초기화됩니다)"
+            )
+            .setPositiveButton("설정 열기") { _, _ -> openSettings() }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
     /** 다른 앱의 설정 화면을 연다. 자동 PIP 로 바뀌지 않게 표시하고, 사용자 동작이 아님을 알린다 */
     private fun startOwnScreen(screenIntent: Intent) {
         isOpeningOwnScreen = true
@@ -552,16 +595,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startBridgeFlow() {
-        val appKey = prefs.tmapApiKey
+        val appKey = prefs.effectiveTmapApiKey
         if (appKey.isEmpty()) {
             BridgeStateStore.setTmapStatus("API Key를 입력하세요", ready = false)
+            return
+        }
+
+        // 기본 키로 "새로 인증"해야 하는 경우에만 하루 인증 한도를 검사한다
+        //  (이미 초기화돼 있거나 개인 키를 쓰면 검사하지 않는다)
+        val isAlreadyInitialized = initializedApiKey == appKey && navigationFragment != null
+        val willAuthenticateNow = !isAlreadyInitialized && !isInitializingSdk
+        if (willAuthenticateNow && isUsingBuiltInKey() &&
+            !allowBuiltInKeyUse(BuiltInKeyUsageGuard.Api.AUTH)
+        ) {
             return
         }
 
         OptechBridgeService.start(this)
         updatePipParams()
 
-        if (initializedApiKey == appKey && navigationFragment != null) {
+        if (isAlreadyInitialized) {
             BridgeStateStore.setTmapStatus("안전운전 실행 중", ready = true)
             returnHomeIfPending()
             return
@@ -951,6 +1004,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updatePipModeVisibility(inPip: Boolean) {
+        AppLifecycleMonitor.isPipShown = inPip
         if (inPip) {
             binding.normalContentContainer.visibility = View.INVISIBLE
             binding.pipContainer.visibility = View.VISIBLE

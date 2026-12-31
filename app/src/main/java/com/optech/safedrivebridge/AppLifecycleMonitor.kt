@@ -22,6 +22,14 @@ object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
     var backgroundSinceMs: Long = 0L
         private set
 
+    /** MainActivity 가 PIP 창으로 떠 있는지 */
+    @Volatile
+    var isPipShown: Boolean = false
+
+    /** 앱 화면(설정 화면 포함)을 크게 띄워 보고 있는지. PIP 창·백그라운드는 false */
+    val isFullScreenShown: Boolean
+        get() = backgroundSinceMs == 0L && !isPipShown
+
     val isInBackground: Boolean
         get() = backgroundSinceMs > 0L
 
@@ -46,6 +54,13 @@ object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
      */
     @Volatile
     var widgetStartHandler: (() -> Boolean)? = null
+
+    /** 앱 작업이 닫혀 화면이 사라질 때: 화면 쪽 처리기를 내려놓는다 */
+    fun clearScreenHandlers() {
+        exitRequestHandler = null
+        tmapRestartHandler = null
+        widgetStartHandler = null
+    }
 
     fun register(application: Application) {
         if (isRegistered) return

@@ -105,6 +105,16 @@ class OptechBridgeService : Service() {
     @Volatile private var beaconSocket: DatagramSocket? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
+    private val optechLinkMonitor = OptechLinkMonitor()
+    private val driveSummaryRecorder = DriveSummaryRecorder()
+    private val carDisconnectExitTimer = CarDisconnectExitTimer()
+    private lateinit var optechLossNotifier: OptechLossNotifier
+    /** 송신 정리(stopBridgeWork)를 이미 했는지. 앱 작업이 닫힐 때와 서비스 종료 때 두 번 불려도 한 번만 */
+    private val isBridgeWorkStopped = AtomicBoolean(false)
+
+    /** [상세][송신] 거리만 바뀐 송신은 가끔만 남긴다 (송신 루프에서만 접근) */
+    private val sentPayloadLogThrottle = VerboseLogThrottle()
+
     private val payloadSelector = CarrotPayloadSelector()
     private val packetIndex = AtomicInteger(0)
 
@@ -143,11 +153,12 @@ class OptechBridgeService : Service() {
             if (!isRunning.get()) return@launch
             recordEdcEventInterval()
             val extractedState = extractor.extract(
-                bundle           = bundle,
-                ignoreMobileCam  = prefs.ignoreMobileCam,
-                decelForRearCam  = prefs.decelForRearCam,
-                fallbackSpeedMps = gpsSpeedTracker.freshSpeedMps(),
-                carSpeedKph      = carDataReceiver.freshVehicleSpeedKph()
+                bundle            = bundle,
+                ignoreMobileCam   = prefs.ignoreMobileCam,
+                decelForRearCam   = prefs.decelForRearCam,
+                decelForMobileCam = prefs.decelForMobileCam,
+                fallbackSpeedMps  = gpsSpeedTracker.freshSpeedMps(),
+                carSpeedKph       = carDataReceiver.freshVehicleSpeedKph()
             )
             if (!isRunning.get()) return@launch
             BridgeStateStore.updateNaviState(extractedState, tmapDataElapsedMs = SystemClock.elapsedRealtime())
@@ -174,6 +185,7 @@ class OptechBridgeService : Service() {
         )
         localNetworkSockets = LocalNetworkSockets(this)
         createNotificationChannel()
+        optechLossNotifier = OptechLossNotifier(this).also { it.createChannel() }
         startAsForeground()
         acquireWakeLock()
         BridgeWidgetUpdater.startWatching(this)
@@ -207,7 +219,9 @@ class OptechBridgeService : Service() {
                 "[서비스] 송신 시작 (앱=v${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE}), " +
                     "네트워크=${prefs.networkMode.label}, " +
                     "수동IP=${prefs.targetIp.ifEmpty { "없음" }}, 후면카메라감속=${prefs.decelForRearCam}, " +
-                    "차량데이터받기=${prefs.receiveCarData})"
+                    "이동식카메라감속=${prefs.decelForMobileCam}, 이동식카메라제외=${prefs.ignoreMobileCam}, " +
+                    "차량데이터받기=${prefs.receiveCarData}, 끊김알림=${prefs.alertOptechLossWhileDriving}, " +
+                    "자동종료=${prefs.autoExitWhenDisconnected}, 차량끊김종료=${prefs.autoExitWhenCarDisconnected})"
             )
             latestTmapSnapshot = null
             payloadSelector.reset()
@@ -229,9 +243,15 @@ class OptechBridgeService : Service() {
         return START_NOT_STICKY
     }
 
-    /** 최근 앱 목록에서 앱을 밀어서 닫으면 송신도 함께 끝낸다. */
+    /**
+     * 최근 앱 목록에서 앱을 밀어서 닫으면 송신도 함께 끝낸다.
+     * 이때는 onDestroy 가 불리기 전에 프로세스가 끝날 수 있어, 주행 요약 저장과 위젯 "중지됨" 표시를 여기서 바로 한다.
+     * (2026-12-31 로그: 이렇게 닫은 6번 중 5번은 onDestroy 의 "송신 중지"가 없었음)
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
         BridgeLog.d("[서비스] 앱 작업이 닫혀 송신을 종료합니다")
+        AppLifecycleMonitor.clearScreenHandlers()
+        stopBridgeWork()
         stopSelf()
         super.onTaskRemoved(rootIntent)
     }
@@ -278,10 +298,21 @@ class OptechBridgeService : Service() {
     }
 
     override fun onDestroy() {
+        stopBridgeWork()
+        super.onDestroy()
+    }
+
+    /** 송신을 멈추고 소켓·위치·화면 상태를 정리한다. 메인 스레드에서 부른다 */
+    private fun stopBridgeWork() {
+        if (!isBridgeWorkStopped.compareAndSet(false, true)) return
         // 송신을 실제로 시작했던 경우만 "송신 중지"를 남긴다 (종료 직후 시작 요청을 무시한 경우 등은 제외)
         val wasRunning = isRunning.getAndSet(false)
-        if (wasRunning) BridgeLog.d("[서비스] 송신 중지")
-        // onDestroy 는 메인 스레드라 바로 해제한다
+        if (wasRunning) {
+            BridgeLog.d("[서비스] 송신 중지")
+            saveDriveSummary()
+        }
+        optechLossNotifier.cancel()
+        // 메인 스레드라 바로 해제한다
         try {
             TmapUISDK.observableEDCData.removeObserver(edcObserver)
         } catch (_: Throwable) {
@@ -301,7 +332,17 @@ class OptechBridgeService : Service() {
         BridgeStateStore.setServiceRunning(false)
         // 앱 종료면 곧 프로세스가 끝나므로 위젯을 기다리지 않고 바로 "중지됨"으로 바꾼다
         BridgeWidgetUpdater.refresh(this)
-        super.onDestroy()
+    }
+
+    /** 이번 주행을 한 건으로 요약해 저장한다 (설정 → 로그에서 확인). 거의 움직이지 않았으면 남기지 않는다 */
+    private fun saveDriveSummary() {
+        val driveSummary = driveSummaryRecorder.finish(
+            optechLossStats   = optechLinkMonitor.finish(System.currentTimeMillis()),
+            passedCameraCount = extractor.passedCameraCount
+        ) ?: return
+        val driveSummaryText = driveSummary.toDisplayText()
+        prefs.addDriveSummary(driveSummaryText)
+        BridgeLog.d("[주행 요약] ${driveSummaryText.replace("\n", " · ")}")
     }
 
     private fun startAsForeground() {
@@ -593,7 +634,60 @@ class OptechBridgeService : Service() {
                 updateNotification("OPTECH 발견 · 수신 미확인")
             }
         }
+        val vehicleSpeedKph = currentVehicleSpeedKph(now)
+        driveSummaryRecorder.tick(now, vehicleSpeedKph, isFeedingCarGps = CarLocationHub.isFeedingTmapLocation)
+        checkOptechLossWhileMoving(now, vehicleSpeedKph)
         checkAutoExitWhenDisconnected(now)
+        checkAutoExitWhenCarDisconnected(now, vehicleSpeedKph)
+    }
+
+    /** 지금 속도 km/h: 차량 차속 → 최근 Tmap 속도 → 폰 GPS 속도 (모두 없으면 null) */
+    private fun currentVehicleSpeedKph(nowMs: Long): Double? {
+        carDataReceiver.freshVehicleSpeedKph()?.let { return it }
+        val recentTmapSpeedKph = latestTmapSnapshot?.naviState
+            ?.takeIf { nowMs - it.updatedAtMs in 0..TMAP_SPEED_FRESH_MS }
+            ?.tmapSpeedKph
+            ?.takeIf { it >= 0 }
+        return recentTmapSpeedKph?.toDouble() ?: gpsSpeedTracker.freshSpeedMps()?.let { it * 3.6 }
+    }
+
+    /** 이동 중 OPTECH 수신 확인이 끊기면 알리고, 다시 연결되면 알림을 바꾼다 */
+    private fun checkOptechLossWhileMoving(nowMs: Long, vehicleSpeedKph: Double?) {
+        val linkEvent = optechLinkMonitor.update(
+            nowMs           = nowMs,
+            lastConfirmedMs = lastUnicastBeaconMs,
+            isConfirmed     = BridgeStateStore.uiState.value.optechReceiveConfirmed,
+            vehicleSpeedKph = vehicleSpeedKph
+        )
+        // 송신을 멈추는 중이면 stopBridgeWork 가 지운 알림을 다시 띄우지 않는다
+        if (linkEvent == null || !isRunning.get()) return
+        when (linkEvent) {
+            is OptechLinkMonitor.LinkEvent.LostWhileMoving -> {
+                val isAlertEnabled = prefs.alertOptechLossWhileDriving
+                BridgeLog.d("[OPTECH] 이동 중 연결 끊김 ${linkEvent.lostMs / 1000}초째 (알림 ${if (isAlertEnabled) "띄움" else "꺼 둠"})")
+                if (isAlertEnabled) optechLossNotifier.showLost()
+            }
+            is OptechLinkMonitor.LinkEvent.Recovered -> {
+                BridgeLog.d("[OPTECH] 이동 중 끊긴 연결이 ${linkEvent.lostMs / 1000}초 만에 돌아옴")
+                if (prefs.alertOptechLossWhileDriving) optechLossNotifier.showRecovered(linkEvent.lostMs)
+            }
+        }
+    }
+
+    /** 시동을 꺼 차량 연결이 끊기고 차가 멈춘 채 1분이 지나면 앱을 끝낸다 (조건: CarDisconnectExitTimer) */
+    private fun checkAutoExitWhenCarDisconnected(nowMs: Long, vehicleSpeedKph: Double?) {
+        if (isAutoExitRequested.get() || !prefs.autoExitWhenCarDisconnected) return
+        val uiState = BridgeStateStore.uiState.value
+        val isExitDue = carDisconnectExitTimer.shouldExit(
+            nowMs           = nowMs,
+            carDataSilentMs = carDataReceiver.silentMs(),
+            vehicleSpeedKph = vehicleSpeedKph,
+            isOptechDriving = uiState.optechReceiveConfirmed && uiState.optechOnroad,
+            isAppScreenOpen = AppLifecycleMonitor.isFullScreenShown
+        )
+        if (isExitDue) {
+            requestAutoExit("차량 연결이 끊기고 ${CarDisconnectExitTimer.EXIT_AFTER_MS / 60_000}분이 지나 앱을 종료했습니다")
+        }
     }
 
     /**
@@ -621,6 +715,11 @@ class OptechBridgeService : Service() {
             "백그라운드에서 OPTECH 와 ${DISCONNECTED_EXIT_MS / 60_000}분 이상 통신이 없어 앱을 종료했습니다"
         }
 
+        requestAutoExit(exitReason)
+    }
+
+    /** 사유를 로그와 알림으로 남기고 앱을 끝낸다. 여러 조건이 겹쳐도 한 번만 */
+    private fun requestAutoExit(exitReason: String) {
         if (!isAutoExitRequested.compareAndSet(false, true)) return
         val lastConfirmText = if (lastUnicastBeaconMs > 0L) {
             SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date(lastUnicastBeaconMs))
@@ -718,7 +817,12 @@ class OptechBridgeService : Service() {
         if (BridgeLog.isVerbose && isVerboseSendLogged) {
             val sendKindText = if (sendDecision is CarrotPayloadSelector.Decision.SendFresh) "새 데이터" else "해제(빈 값)"
             val sendResultText = if (sendResult.anySucceeded) "성공" else "실패"
-            BridgeLog.v("[상세][송신] $sendKindText → ${targetIp ?: "브로드캐스트"}:$targetPort $sendResultText: $payloadJson")
+            val sendLogTitle = "$sendKindText → ${targetIp ?: "브로드캐스트"}:$targetPort $sendResultText"
+            // 거리만 줄어든 송신은 1분에 한 번만 (매초의 거리는 [상세][Tmap] 의 "보냄"에 있음)
+            val sendLogKey = sendLogTitle + VerboseLogThrottle.jsonContentKey(payloadJson)
+            if (sentPayloadLogThrottle.shouldLog(sendLogKey, sendDecisionMs, SAME_PAYLOAD_LOG_INTERVAL_MS)) {
+                BridgeLog.v("[상세][송신] $sendLogTitle: $payloadJson")
+            }
         }
         if (sendResult.anySucceeded) {
             socketRecreateCountInFailure = 0
@@ -879,14 +983,16 @@ class OptechBridgeService : Service() {
     private fun logTmapDataGap(sendDecision: CarrotPayloadSelector.Decision, nowMs: Long): Boolean = when (sendDecision) {
         is CarrotPayloadSelector.Decision.SendFresh -> {
             val currentTmapSpeedKph = sendDecision.naviState.tmapSpeedKph
+            val tmapGapMs = nowMs - lastFreshSendMs
+            val gapSpeedKph = maxOf(lastFreshTmapSpeedKph, currentTmapSpeedKph)
+            // 화면에 끊김을 표시할 만큼 길었거나, 주행 중에 끊긴 경우만 눈에 띄는 끊김으로 본다
+            val isNotableGap = isSendingEmptyForGap &&
+                (isTmapGapShownOnScreen || (gapSpeedKph >= MOVING_SPEED_KPH && tmapGapMs >= TMAP_GAP_LOG_MS))
+            if (isNotableGap) driveSummaryRecorder.recordTmapGap(tmapGapMs)
             if (isSendingEmptyForGap && !isDataReturnLoggedByRestart) {
-                val tmapGapMs = nowMs - lastFreshSendMs
                 val tmapGapText = String.format(Locale.US, "%.1f", tmapGapMs / 1000.0)
-                val gapSpeedKph = maxOf(lastFreshTmapSpeedKph, currentTmapSpeedKph)
-                val isMoving = gapSpeedKph >= MOVING_SPEED_KPH
                 val gapLogText = "Tmap 데이터 ${tmapGapText}초 끊겼다 다시 들어옴 (Tmap 속도 ${gapSpeedKph}km/h, 그동안 OPTECH 안전정보 해제 송신)"
-                // 화면에 끊김을 표시할 만큼 길었거나, 주행 중에 끊긴 경우만 일반 로그
-                if (isTmapGapShownOnScreen || (isMoving && tmapGapMs >= TMAP_GAP_LOG_MS)) {
+                if (isNotableGap) {
                     BridgeLog.d("[송신] $gapLogText")
                 } else {
                     BridgeLog.v("[상세][송신] $gapLogText")
@@ -977,6 +1083,10 @@ class OptechBridgeService : Service() {
         private const val TMAP_GAP_LOG_MS = 3_000L
         /** Tmap 끊김 로그: 이 속도 이상이면 주행 중으로 본다 (정차 중에는 Tmap 이 원래 드물게 보냄) */
         private const val MOVING_SPEED_KPH = 10
+        /** 지금 속도로 쓸 Tmap 속도의 최대 나이 (이보다 오래됐으면 폰 GPS 속도) */
+        private const val TMAP_SPEED_FRESH_MS = 3_000L
+        /** [상세][송신]: 거리만 다른 같은 내용은 이 간격으로만 남긴다 */
+        private const val SAME_PAYLOAD_LOG_INTERVAL_MS = 60_000L
         private const val TMAP_GAP_STATUS_GPS_ALIVE = "Tmap 데이터 끊김 (안전정보 해제 송신 중)"
         private const val TMAP_GAP_STATUS_GPS_LOST = "GPS 신호 없음 · 위치 잡는 중 (안전정보 해제 송신 중)"
         /** Tmap 끊김 중 폰 GPS 를 "끊김"으로 볼 시간 (위치를 이만큼 못 받으면) */

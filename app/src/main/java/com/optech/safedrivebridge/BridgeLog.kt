@@ -37,7 +37,7 @@ object BridgeLog {
     const val RETENTION_DAYS = 7
 
     private const val MAX_DAILY_LOG_FILE_BYTES = 10L * 1024 * 1024
-    /** 상세 로그를 켰을 때 하루 최대 용량 (1초마다 기록해 1시간에 약 2MB) */
+    /** 상세 로그를 켰을 때 하루 최대 용량 (주행 1시간에 약 0.5MB) */
     private const val MAX_DAILY_VERBOSE_LOG_FILE_BYTES = 30L * 1024 * 1024
     private const val FLUSH_WAIT_SECONDS = 3L
     /** 비정상 종료 때 대기 중인 로그를 쓰려고 기다리는 최대 시간 */
