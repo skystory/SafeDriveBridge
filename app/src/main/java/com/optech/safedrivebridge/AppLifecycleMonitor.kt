@@ -15,20 +15,16 @@ import android.os.Bundle
 object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
 
     private var isRegistered = false
-    private var startedActivityCount = 0
+    private val screenTracker = AppScreenTracker()
 
     /** 백그라운드로 간 시각 (화면이 보이는 중이면 0) */
     @Volatile
     var backgroundSinceMs: Long = 0L
         private set
 
-    /** MainActivity 가 PIP 창으로 떠 있는지 */
-    @Volatile
-    var isPipShown: Boolean = false
-
     /** 앱 화면(설정 화면 포함)을 크게 띄워 보고 있는지. PIP 창·백그라운드는 false */
     val isFullScreenShown: Boolean
-        get() = backgroundSinceMs == 0L && !isPipShown
+        get() = screenTracker.isFullScreenShown
 
     val isInBackground: Boolean
         get() = backgroundSinceMs > 0L
@@ -68,8 +64,13 @@ object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
         application.registerActivityLifecycleCallbacks(this)
     }
 
+    /** MainActivity 가 PIP 창으로 바뀌거나 PIP 창에서 돌아올 때 알려 준다 */
+    fun updatePipMode(activity: Activity, isInPip: Boolean) {
+        screenTracker.onPipModeChanged(activity, isInPip)
+    }
+
     override fun onActivityStarted(activity: Activity) {
-        startedActivityCount++
+        screenTracker.onScreenStarted(activity)
         if (backgroundSinceMs > 0L) {
             BridgeLog.d("[앱] 화면으로 돌아옴")
         }
@@ -77,8 +78,8 @@ object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityStopped(activity: Activity) {
-        startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
-        if (startedActivityCount == 0 && !activity.isChangingConfigurations) {
+        screenTracker.onScreenStopped(activity)
+        if (!screenTracker.hasStartedScreen && !activity.isChangingConfigurations) {
             backgroundSinceMs = System.currentTimeMillis()
             // 종료 중(화면을 닫는 중)이면 백그라운드 이동이 아니므로 기록하지 않는다
             if (!activity.isFinishing) BridgeLog.d("[앱] 백그라운드로 이동")
@@ -89,5 +90,7 @@ object AppLifecycleMonitor : Application.ActivityLifecycleCallbacks {
     override fun onActivityResumed(activity: Activity) {}
     override fun onActivityPaused(activity: Activity) {}
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-    override fun onActivityDestroyed(activity: Activity) {}
+    override fun onActivityDestroyed(activity: Activity) {
+        screenTracker.onScreenDestroyed(activity)
+    }
 }

@@ -49,6 +49,13 @@ class DriveSummaryTest {
         assertTrue(driveSummaries.last().startsWith("주행 3\n"))
     }
 
+    /** 요약 안에 빈 줄이 섞여도 한 주행이 둘로 나뉘지 않는다 */
+    @Test
+    fun blankLinesInSummary_areRemovedWhenSaved() {
+        val savedSummaries = BridgePrefs.prependDriveSummary("주행 1\n둘째 줄", "\n주행 2\n\n둘째 줄\r\n \n셋째 줄\n")
+        assertEquals("주행 2\n둘째 줄\n셋째 줄\n\n주행 1\n둘째 줄", savedSummaries)
+    }
+
     @Test
     fun durationText() {
         assertEquals("45초", DriveSummary.formatDuration(45_900L))

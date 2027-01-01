@@ -18,7 +18,7 @@ data class DriveSummary(
     val carGpsFeedMs: Long,
     val passedCameraCount: Int
 ) {
-    /** 설정 → 로그의 "최근 주행 요약"에 보이는 글 (빈 줄이 없어야 한다: BridgePrefs 가 빈 줄로 주행을 나눔) */
+    /** 설정 → 로그의 "최근 주행 요약"에 보이는 글 (빈 줄은 BridgePrefs 가 저장할 때 뺀다: 빈 줄로 주행을 나눔) */
     fun toDisplayText(zoneId: ZoneId = ZoneId.systemDefault()): String {
         val departedText = DEPARTED_FORMAT.format(Instant.ofEpochMilli(departedAtMs).atZone(zoneId))
         val arrivedText = ARRIVED_FORMAT.format(Instant.ofEpochMilli(arrivedAtMs).atZone(zoneId))

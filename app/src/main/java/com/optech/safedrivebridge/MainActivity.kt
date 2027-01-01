@@ -1004,7 +1004,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updatePipModeVisibility(inPip: Boolean) {
-        AppLifecycleMonitor.isPipShown = inPip
+        AppLifecycleMonitor.updatePipMode(this, isInPip = inPip)
         if (inPip) {
             binding.normalContentContainer.visibility = View.INVISIBLE
             binding.pipContainer.visibility = View.VISIBLE

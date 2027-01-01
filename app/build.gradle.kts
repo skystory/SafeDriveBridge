@@ -41,8 +41,8 @@ android {
         applicationId = "com.optech.safedrivebridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.0.16"
+        versionCode = 18
+        versionName = "1.0.17"
 
         // 숨긴 기본 키(XOR→Base64). 앱 실행 때 DefaultTmapKey.kt 가 되돌린다. 키가 없으면 빈 문자열.
         buildConfigField("String", "TMAP_DEFAULT_KEY_ENC", "\"$encodedBuiltInKeyBase64\"")
