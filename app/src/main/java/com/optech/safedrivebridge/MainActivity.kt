@@ -282,6 +282,7 @@ class MainActivity : AppCompatActivity() {
     /** 휴대폰 다크 모드가 바뀐 경우 (테마 "휴대폰 설정 따르기"). PIP 창으로 떠 있을 때도 불린다 */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        AppTheme.onScreenConfigurationChanged(newConfig)
         updateThemeColorsIfChanged()
     }
 

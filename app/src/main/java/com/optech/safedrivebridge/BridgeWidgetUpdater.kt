@@ -95,7 +95,7 @@ object BridgeWidgetUpdater {
             bridgeSummary   = BridgeSummary.from(uiState),
             isExitAvailable = uiState.isServiceRunning || AppLifecycleMonitor.exitRequestHandler != null,
             themeMode       = BridgePrefs(appContext).themeMode,
-            isPhoneDark     = AppTheme.isDarkShown(appContext)
+            isPhoneDark     = AppTheme.isPhoneDark
         )
         if (!isForced) {
             if (widgetContent == lastDrawnContent) return

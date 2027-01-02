@@ -28,7 +28,7 @@ app/src/main/java/com/optech/safedrivebridge/
 ├─ DriveSummaryRecorder.kt    주행 요약 모으기·글 만들기
 ├─ BridgeStateStore.kt        화면 공유 상태(StateFlow)
 ├─ BridgeSummary.kt           PIP 창·위젯이 함께 쓰는 요약 문구
-├─ BridgeApplication.kt       앱 시작 때 저장된 테마 적용
+├─ BridgeApplication.kt       앱 시작 때 저장된 테마 적용, 휴대폰 다크 모드 변경 감지
 ├─ AppTheme.kt                화면 테마 (어둡게/밝게/휴대폰 설정), 지도를 다시 켜지 않고 색만 바꾸기
 ├─ BridgeWidgetProvider.kt    홈 화면 위젯: 시스템 알림, 버튼 누름 처리
 ├─ WidgetStartActivity.kt     위젯 시작 버튼: 화면 없이 바로 시작 / 앱이 꺼져 있으면 화면 열기
@@ -65,5 +65,6 @@ app/src/main/java/com/optech/safedrivebridge/
 | `values/dimens.xml` | 모서리, 여백, 버튼 높이 |
 | `values/styles.xml` | 글자 5단계, 카드, 버튼(주요·보조), 입력칸, 선택 상자, 스위치, 탭, 안내 창 |
 
+- 화면 테마는 실행 중에 색만 바꿉니다. 새 화면을 만들면 `MainActivity`·`SettingsActivity` 처럼 `onConfigurationChanged` 에서 `AppTheme.copyThemeColors` 를 부릅니다.
 - 버튼 바탕색은 `app:backgroundTint`(또는 스타일)로 지정합니다. `android:backgroundTint` 로 적으면 실행 중 테마를 바꿀 때 색이 잘못 옮겨집니다.
 - 새 안내 창은 `MaterialAlertDialogBuilder` 로 만듭니다.

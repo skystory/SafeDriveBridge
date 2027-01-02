@@ -10,6 +10,7 @@
   release.bat -Yes                # 확인 질문 없이 진행
 
 .NOTES
+  - WORKLOG.md 에 이 폴더보다 높은 버전의 작업이 있으면, 그 버전으로 빌드하고 이어서 올릴지 먼저 묻는다
   - 커밋 제목과 내용: 아직 반영하지 않은 작업(- [ ])
   - 릴리스 설명: 마지막 릴리스보다 높은 버전 칸의 작업 전부
   - 커밋 작성자는 이 저장소에만 Skystory <skystory@users.noreply.github.com> 로 고정한다 (회사 계정 노출 방지)
@@ -170,6 +171,14 @@ function Get-PendingItems($WorklogSections, [string]$VersionName) {
     })
 }
 
+# 이 폴더의 버전보다 높으면서 아직 올리지 않은 작업이 적힌 칸. 여러 개면 가장 높은 버전 (없으면 빈 값)
+function Get-NextVersionSection($WorklogSections, [string]$VersionName) {
+    return $WorklogSections |
+        Where-Object { [version]$_.Version -gt [version]$VersionName -and @($_.Items | Where-Object { -not $_.IsPushed }).Count -gt 0 } |
+        Sort-Object { [version]$_.Version } -Descending |
+        Select-Object -First 1
+}
+
 function New-CommitMessage($WorklogSections, $PendingItems, [string]$VersionName, [string]$CommittedVersion) {
     $itemTexts = @($PendingItems | ForEach-Object { $_.Text -replace '^\(내부\)\s*', '' })
     $currentSection = $WorklogSections | Where-Object { $_.Version -eq $VersionName } | Select-Object -First 1
@@ -277,6 +286,31 @@ if ($missingCommitCount -gt 0) {
     Invoke-Git reset --quiet --no-refresh $remoteBranch | Out-Null
 }
 
+# 작업 메모에 더 높은 버전의 작업이 있으면 그 버전으로 빌드하고 이어서 올린다 (커밋만 올리는 -GitOnly 는 제외)
+$isNextVersionSkipped = $false
+$nextSection = if ($GitOnly) { $null } else { Get-NextVersionSection @(Read-Worklog) $versionName }
+if ($nextSection) {
+    $nextVersionName = $nextSection.Version
+    Write-Step "새 버전 $nextVersionName"
+    Write-Note "WORKLOG.md 에 아직 빌드하지 않은 $nextVersionName 작업이 있습니다"
+    if ($nextSection.Summary) { Write-Note "요약: $($nextSection.Summary)" }
+    if ($Project.build.type -eq "nemesis") {
+        $packageChangelog = Get-FirstMatch (Read-Utf8File (Get-ProjectPath "package/NEMESIS.data")) '(?m)^changelog="?([^"\r\n]*)'
+        Write-Note "NEMESIS.data 의 changelog: $packageChangelog"
+        Write-Warn "changelog 가 $nextVersionName 내용이 아니면 N 을 누르고 먼저 고쳐 주세요"
+    }
+    if (-not $DryRun -and ($Yes -or (Confirm-Yes "버전을 $nextVersionName 로 올려 빌드하고 이어서 올릴까요?"))) {
+        & (Join-Path $PSScriptRoot "build.ps1") -Version $nextVersionName
+        if ($LASTEXITCODE -ne 0) { Stop-Script "빌드가 실패해 올리지 않았습니다. 고친 뒤 release.bat 을 다시 실행하면 $nextVersionName 버전으로 이어서 진행합니다" }
+        $projectVersion = Get-ProjectVersion
+        $versionName    = $projectVersion.Name
+        $releaseTag     = Expand-VersionText $Project.release.tag $projectVersion
+        $isNewRelease   = Test-NewerVersion $versionName $releasedVersion
+    } else {
+        $isNextVersionSkipped = $true
+    }
+}
+
 # ------------------------------------------------------------- 3. 설치 파일 확인
 $releaseFiles = Get-ReleaseFiles $projectVersion
 if ($isNewRelease) {
@@ -321,6 +355,11 @@ if ($higherSection) {
 }
 $pendingItems = @(Get-PendingItems $worklogSections $versionName)
 if ($plannedChanges.Count -gt 0 -and $pendingItems.Count -eq 0 -and -not $Message) {
+    # 바뀐 파일은 다음 버전의 작업이므로 지금 버전 칸에 적게 하지 않고 끝낸다
+    if ($isNextVersionSkipped) {
+        Write-Note "$versionName 에는 새로 올릴 작업이 없어 아무것도 올리지 않았습니다. 준비되면 release.bat 을 다시 실행해 주세요"
+        exit 0
+    }
     if ($DryRun -or $Yes) { Stop-Script "바뀐 파일이 있는데 WORKLOG.md 에 적힌 새 작업이 없습니다. $versionName 칸에 '- [ ] 작업 내용' 을 적어 주세요" }
     Write-Warn "바뀐 파일이 있는데 WORKLOG.md 에 적힌 새 작업이 없습니다"
     $typedItemText = "$(Read-Host '  무엇을 바꿨는지 한 줄로 적어 주세요 (WORKLOG.md 에도 적음, 빈칸이면 취소)')".Trim()

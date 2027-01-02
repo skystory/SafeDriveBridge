@@ -3,6 +3,7 @@ package com.optech.safedrivebridge
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -31,6 +32,11 @@ class SettingsActivity : AppCompatActivity() {
     private val builtInKeyUsageGuard by lazy { BuiltInKeyUsageGuard(prefs) }
     private lateinit var appUpdateManager: AppUpdateManager
 
+    /** 지금 화면이 어두운 테마 색으로 그려져 있는지 (테마가 바뀌었는지 비교용) */
+    private var isShownInDarkTheme = false
+    /** 연동 테스트 결과 글자색 (아직 결과가 없으면 null). 테마가 바뀌면 같은 뜻의 색으로 다시 칠한다 */
+    private var apiKeyStatusColorResId: Int? = null
+
     /** 저장 위치(다운로드 폴더 등)를 사용자가 고르는 시스템 파일 저장 화면 */
     private val logFileSaveLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -42,6 +48,7 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        updateThemeColorsIfChanged()
         binding.tvDriveSummaries.text = prefs.recentDriveSummaries.ifEmpty { "아직 저장된 주행이 없습니다." }
         // 설치 권한을 허용하러 설정에 다녀왔으면 업데이트 설치를 이어간다
         if (::appUpdateManager.isInitialized) appUpdateManager.resumePendingInstall()
@@ -51,6 +58,7 @@ class SettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        isShownInDarkTheme = AppTheme.isDarkShown(this)
         AppTheme.applyWindowColors(this)
         SystemBarInsets.applyPadding(binding.root)
         setupSettingsTabs()
@@ -139,6 +147,33 @@ class SettingsActivity : AppCompatActivity() {
         setupLogSection()
         setupApiKeyTest()
     }
+
+    /** 설정 화면을 보는 중에 휴대폰 다크 모드가 바뀐 경우 */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AppTheme.onScreenConfigurationChanged(newConfig)
+        updateThemeColorsIfChanged()
+    }
+
+    /** 테마가 바뀌었으면 색만 바꾼다. 아직 저장하지 않은 입력과 고른 탭은 그대로 둔다 */
+    private fun updateThemeColorsIfChanged() {
+        val isDarkTheme = AppTheme.isDarkShown(this)
+        if (!::binding.isInitialized || isDarkTheme == isShownInDarkTheme) return
+        isShownInDarkTheme = isDarkTheme
+        val themedBinding = ActivitySettingsBinding.inflate(layoutInflater)
+        AppTheme.copyThemeColors(themedView = themedBinding.root, shownView = binding.root)
+        AppTheme.applyWindowColors(this)
+        // 선택 상자는 항목을 다시 채워야 글자색이 바뀐다 (화면에서 고른 값 유지)
+        refillSelectBox(binding.spNetworkMode, NETWORK_MODE_OPTIONS)
+        refillSelectBox(binding.spLeaveAction, PIP_ON_LEAVE_OPTIONS)
+        refillSelectBox(binding.spThemeMode, THEME_MODE_OPTIONS)
+        apiKeyStatusColorResId?.let { statusColorResId ->
+            binding.tvApiKeyStatus.setTextColor(ContextCompat.getColor(this, statusColorResId))
+        }
+    }
+
+    private fun <T> refillSelectBox(selectBox: Spinner, options: List<Pair<T, String>>) =
+        setupSelectBox(selectBox, options, selectedValueOf(selectBox, options))
 
     /** 선택 상자에 항목을 채우고 지금 설정값을 고른다. options 는 (저장할 값, 보이는 이름) */
     private fun <T> setupSelectBox(selectBox: Spinner, options: List<Pair<T, String>>, currentValue: T) {
@@ -318,6 +353,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showApiKeyStatus(statusText: String, statusColorResId: Int) {
+        apiKeyStatusColorResId = statusColorResId
         binding.tvApiKeyStatus.text = statusText
         binding.tvApiKeyStatus.setTextColor(ContextCompat.getColor(this, statusColorResId))
         binding.tvApiKeyStatus.visibility = View.VISIBLE
